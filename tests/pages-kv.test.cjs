@@ -118,8 +118,8 @@ test('initialization failures can retry; non-404 reads and failed writes are not
   await assert.rejects(redirected.context.storage(variables).get('x')); assert.equal(redirected.calls.length, 1);
 });
 test('Pages preparation needs no credentials and does not rewrite deployment config', async t => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forkedgetunnel-pages-'));
-  t.after(async () => { assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir())); assert(path.basename(root).startsWith('forkedgetunnel-pages-')); await fs.rm(root, {recursive: true, force: true}); });
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'forkedg-pages-'));
+  t.after(async () => { assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir())); assert(path.basename(root).startsWith('forkedg-pages-')); await fs.rm(root, {recursive: true, force: true}); });
   const original = 'main = "_worker.js"'; await fs.writeFile(path.join(root, 'wrangler.toml'), original);
   for (const name of ['_worker.js', 'admin', 'login', 'noADMIN', 'noKV', 'cdn-cgi']) await fs.writeFile(path.join(root, name), name);
   await fs.writeFile(path.join(root, '.env'), 'secret'); await 准备Pages(root);

@@ -27,13 +27,15 @@ jobs:
 
             再次部署的最后一步会显示目标项目名。核对后直接回车即可确认删除并重建，输入其他内容可取消。
 
+            初次部署可直接粘贴 GitHub 仓库链接，脚本会自动识别用户名和仓库名；仍支持输入 owner/repo。
+
             不要在压缩包内直接运行，不要只复制一个 CMD。Token 更新使用 `refresh-pages-token.cmd`。系统自带 Windows PowerShell 即可，不需要安装 Git、Node.js 或 Wrangler。
 
             再次部署会暂时中断服务，旧部署历史和挂钩不保留；自定义域名会先解除关联、重建后恢复，证书可能需要等待。中断后重新运行可继续恢复，不要删除 KV 或本机加密备份。
 
-            [完整部署教程与 Token 权限说明](https://github.com/Chengeeker/forkedgetunnel/blob/main/docs/pages-redeploy.md)
+            [完整部署教程与 Token 权限说明](https://github.com/Chengeeker/forkedg/blob/main/docs/pages-redeploy.md)
 
-            **本地优选 IP 是另一个工具**：[CFData Windows 启动包](https://github.com/Chengeeker/forkedgetunnel/releases/tag/local-cfdata-v1.0.0)。不要把它当作 Cloudflare 部署包。
+            **本地优选 IP 是另一个工具**：[CFData Windows 启动包](https://github.com/Chengeeker/forkedg/releases/tag/local-cfdata-v1.0.0)。不要把它当作 Cloudflare 部署包。
 
             此 ZIP 是部署工具；Cloudflare 从你关联的 GitHub 仓库构建项目代码。GPL-2.0 脚本源码与许可证已包含。附带 SHA256SUMS.txt 供校验。
           files: |

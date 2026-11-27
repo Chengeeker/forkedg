@@ -1,11 +1,34 @@
 <!--
-forkedgetunnel development record.
+forkedg development record.
 This document records modifications and additions made by Chengeeker on
 2026-09-30 to the upstream edgetunnel project. See LICENSE for the
 GNU General Public License, version 2.
 -->
 
 # 开发记录
+
+## 项目简称与通知地址回填（2026-11-27）
+
+- 面板、关于页、默认订阅名、家宽订阅标记、CFData 新唤起协议及教程品牌统一为 `forkedg`。新建配置默认使用该订阅名；KV 中仍是旧默认 `forkedgetunnel` 且迁移标记为 1 时，只更新这个仍为默认值的名称并升到标记 2，其他手动订阅名不改。标记字段名保留以兼容现有配置。
+- Windows Pages 部署脚本的初次部署项目名预填 `forkedg`，回车使用；选项 2 的原项目确认、删除重建、KV 保护和中断恢复流程保持原样。新项目 KV 标题改用 `forkedg-<项目名>-production-KV`。已有 KV ID/旧名称、`%LOCALAPPDATA%\forkedgetunnel\PagesRedeploy` DPAPI 恢复目录、互斥锁和真实 GitHub 仓库地址保持不变，避免丢失数据或改错发布目标。
+- CFData 页面继续使用旧的 `forkedgetunnel-cfdata://open` 唤起，以兼容已有安装；安装器同时注册新旧协议，卸载时两者均清除。已有 `%LOCALAPPDATA%\forkedgetunnel\CFData` 目录继续复用。内部窗口事件更新为 `forkedg:close`。
+- GitHub 上的公开仓库已由 `Chengeeker/forkedgetunnel` 改名为 `Chengeeker/forkedg`；README、界面、部署文档、Release 说明和版本检查地址统一更新为新链接。旧链接由 GitHub 重定向。
+- Cloudflare 通知配置弹窗之前每次打开都会清空 `UsageAPI` 输入。现从当前已载入的 `CF.UsageAPI` 回填 URL，并自动选中 UsageAPI 方案；API Token 等敏感密钥仍不回显，关闭弹窗仍清理表单。
+- 当前源码更新不自动重发已有的 `pages-deploy-v1.0.1` ZIP；下载包仍需单独重建和发布。检查：`node scripts/prepare-pages.cjs` 生成本地 Pages 资源后，对源码/输出做哈希一致性、脚本解析和 `git diff --check` 检查；未运行回归测试、真实部署或发布。
+
+## 部署脚本识别 GitHub 仓库链接（2026-11-27）
+
+- 初次部署仓库输入支持粘贴 `https://github.com/owner/repo`，也兼容仓库内链接、尾部 `.git`、查询参数和原来的 `owner/repo`。只接受 GitHub HTTPS 主机名，提取前两段并在创建 Pages 项目计划前校验；API 仍接收 owner 与 repo 字段，分支继续由单独输入控制。
+- 部署说明、ZIP 内说明和 Release 文案同步支持该输入方式。PowerShell 5.1 保持兼容；`pages-deploy-v1.1.0` 标签通过现有工作流构建并发布 ZIP 与 SHA256 文件。
+
+## Telegram 用量通知改为 CPU 指标（2026-11-27）
+
+- Telegram 日志通知改为显示 Cloudflare 近 24 小时 Workers 与 Pages 的 CPU 时间分位峰值（P50/P99，GraphQL 返回单位为微秒，展示时换算为毫秒），并附带 `exceededResources` 资源超限估算值。该值取 API 返回的统计分组中的最高分位值，不是将所有单次执行合并计算出的 24 小时总体 P99。
+- Cloudflare Workers/Pages Metrics 将资源超限统一标记为 `exceededResources`；CPU 超限是常见原因，但该分类也包含启动及其他运行限制，因此通知不会把它叫作“CPU 超限次数”。Cloudflare Analytics GraphQL 给出 CPU 分位值，不能单靠它得出邮件中精确的 CPU 超限调用数。需要精确到 `exceededCpu` 的请求级计数时，要用日志/Tail/Logpush 数据另行统计。
+- 保留管理面板的 Workers/Pages 当日请求额度和订阅 `Subscription-Userinfo` 行为；把同一 GraphQL 请求窗口扩展为滚动 24 小时，仅按 UTC 当日边界汇总原有请求额度。CPU 指标和资源状态与原请求量查询合并到一次 GraphQL 请求中，没有增加外部 API 请求次数。UsageAPI 响应仅有请求量时不显示 CPU 统计；设置页标明需使用 Cloudflare API 直接查询。
+- `exceededResources` 计数按 Cloudflare Analytics Adaptive 返回值累加，应按估算值理解；P50/P99 本身也是分组统计，不代表逐次执行记录。`node --check _worker.js`、`node --check` 对管理面板脚本片段的解析检查及 `git diff --check` 通过；未运行项目回归、外部账号查询或线上部署。本项目没有 APK 构建目标。静态检查不能确认当前账号的 GraphQL 权限、实际指标覆盖与线上 CPU 超限率变化。
+- 用户先行自测：在仓库根目录运行现有 `node scripts/prepare-pages.cjs` 更新本地 `dist/`，并核对生成的 `_worker.js`、`admin/index.html` 与源码 SHA256 一致；没有部署线上 Pages。部署脚本选项 2 会删除并重建项目，且从 Pages 关联的 GitHub 分支部署，不会上传未提交的本地 `dist/`，不能用于这次本地预览。
+- 一手依据：[Workers Metrics 与 GraphQL 状态映射](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/)、[Pages Functions 指标及 CPU 分位值](https://developers.cloudflare.com/pages/functions/metrics/)、[Workers GraphQL 查询示例](https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-workers-metrics/)。
 
 ## Windows 再次部署确认支持回车
 
@@ -242,9 +265,9 @@ GNU General Public License, version 2.
 
 ## Fork 品牌与默认配置
 
-- 当前项目仓库地址为 `https://github.com/Chengeeker/forkedgetunnel`；管理面板、登录页、异常提示页的 GitHub 链接，以及管理面板的 Telegram、版本检查和下载链接均指向当前 fork。原作者的优选数据、订阅转换配置和开源致谢链接仍保留为外部依赖或来源说明，不能为了改品牌而替换。
-- 新建配置默认订阅名称为 `forkedgetunnel`，默认开启 ECH，默认 `PROXYIP` 为 `proxyip.cmliussss.net`。
-- `_worker.js` 对仍保留原项目三项默认值（订阅名 `edgetunnel`、ECH 关闭、PROXYIP 为 `auto`）且未完成 fork 默认迁移的旧 KV 配置执行一次迁移；检测到这些字段已有不同自定义值时不会覆盖。迁移后写入 `_forkedgetunnelDefaultsVersion`，用户后续手动修改会被保留。
+- 当前项目仓库地址为 `https://github.com/Chengeeker/forkedg`；管理面板、登录页、异常提示页的 GitHub 链接，以及管理面板的 Telegram、版本检查和下载链接均指向当前 fork。原作者的优选数据、订阅转换配置和开源致谢链接仍保留为外部依赖或来源说明，不能为了改品牌而替换。
+- 新建配置默认订阅名称为 `forkedg`，默认开启 ECH，默认 `PROXYIP` 为 `proxyip.cmliussss.net`。
+- `_worker.js` 对仍保留原项目三项默认值（订阅名 `edgetunnel`、ECH 关闭、PROXYIP 为 `auto`）且未完成 fork 默认迁移的旧 KV 配置执行一次迁移；检测到这些字段已有不同自定义值时不会覆盖。迁移标记键 `_forkedgetunnelDefaultsVersion` 保留以兼容既有配置；版本 1 且订阅名仍是旧默认 `forkedgetunnel` 时才迁移为 `forkedg`，手动改过的订阅名保持不变。
 - `Pages静态页面` 仍是普通 Worker 无 `ASSETS` 绑定时的外部管理页回退地址；Pages 合并部署优先读取本仓库的本地 `admin/`、`login/` 等资源，不能把 GitHub 仓库 URL 直接当作 HTML 回退地址。
 
 ## GPL-2.0 合规整理

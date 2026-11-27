@@ -1,8 +1,8 @@
 # CFData 本地启动器
 
-这是独立的本机组件，用来从 forkedgetunnel 的“本地优选IP”按钮启动 **PoemMisty/CFData-WEB v1.8.5** 并打开浏览器。首次安装后使用 `forkedgetunnel-cfdata://open` 唤起，只监听 `127.0.0.1:13336`，不配置开机自启。
+这是独立的本机组件，用来从 forkedg 的“本地优选IP”按钮启动 **PoemMisty/CFData-WEB v1.8.5** 并打开浏览器。页面继续用 `forkedgetunnel-cfdata://open` 兼容已有安装；安装器同时注册 `forkedg-cfdata://` 新协议。服务只监听 `127.0.0.1:13336`，不配置开机自启。
 
-Windows 安装包解压后运行 `install.cmd`，以后直接点击网页按钮。安装位置为当前用户的 `%LOCALAPPDATA%\forkedgetunnel\CFData`，不需要管理员权限；使用结束可运行安装包中的 `stop.cmd`。卸载浏览器关联可用 `launcher.ps1 -Uninstall`，已有结果文件保留。
+Windows 安装包解压后运行 `install.cmd`，以后直接点击网页按钮。安装位置沿用当前用户的 `%LOCALAPPDATA%\forkedgetunnel\CFData`，以保留旧版本数据，不需要管理员权限；使用结束可运行安装包中的 `stop.cmd`。卸载浏览器关联可用 `launcher.ps1 -Uninstall`，已有结果文件保留。
 
 按当前使用方式，仅提供 Windows 本地启动器。Android 直接导入 Windows 配置好的订阅链接。浏览器首次唤起本机程序时可能要求确认，需由用户完成。
 

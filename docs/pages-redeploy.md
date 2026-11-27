@@ -1,6 +1,8 @@
 # Windows 初次 / 再次部署 Pages 脚本
 
-[下载 Windows 部署包](https://github.com/Chengeeker/forkedgetunnel/releases/download/pages-deploy-v1.0.1/Pages-Deploy-Windows.zip)，完整解压后双击根目录的 **`redeploy-pages.cmd`**，先选择：
+[下载 Windows 部署包](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip)，完整解压后双击根目录的 **`redeploy-pages.cmd`**，先选择：
+
+v1.1.0 下载包包含 `forkedg` 首次部署默认项目名及 GitHub 仓库链接识别。粘贴仓库页或仓库内页面链接时，脚本会自动提取用户名和仓库名。
 
 ```text
 1：初次部署（创建新项目）
@@ -9,24 +11,26 @@
 
 选 1 会创建新 Pages 项目，自动创建/复用 KV 并绑定；选 2 会先备份原配置，再删除并重建同名项目。**再次部署不要提前手动删除项目。** 选 1 却发现同名项目，或选 2 却找不到项目时，都会停止并提示，不会擅自切换模式。发现未完成的操作时优先恢复，不重新选择，避免丢失恢复记录。
 
+首次部署项目名默认填入 `forkedg`，可直接回车使用；选择 2 仍沿用 Cloudflare 中原项目名和原 KV，不会把已有项目改名。
+
 构建在 Cloudflare 执行，电脑不需要安装 Git、Node.js 或 Wrangler。也可以继续使用 [README 的控制台首次部署教程](../README.md#pages-github-setup)。
 
 ## 项目名称应该填什么
 
-例如控制台中的项目名称是 **`my-tunnel`**，就只填 **`my-tunnel`**。
+首次部署默认项目名称是 **`forkedg`**，按回车即可使用。其他名称也可以自行输入；再次部署时只填 Cloudflare 控制台中的原项目名。
 
 | 输入 | 是否正确 |
 | --- | --- |
-| `my-tunnel` | 正确：小写字母、数字和短横线，最长 58 位 |
-| `https://my-tunnel.pages.dev/admin` | 错误：这是完整网址 |
-| `my-tunnel.pages.dev` | 错误：这是域名 |
+| `forkedg` | 正确：小写字母、数字和短横线，最长 58 位 |
+| `https://forkedg.pages.dev/admin` | 错误：这是完整网址 |
+| `forkedg.pages.dev` | 错误：这是域名 |
 | `My_Tunnel`、`我的项目` | 错误：不能使用大写、下划线或中文 |
 
 初次部署时自己起名；再次部署时看 **Cloudflare → Workers & Pages** 中原项目的名称。它不一定与 GitHub 仓库名相同。格式错误时脚本会提示重新输入；再次部署可直接回车使用本机保存的项目名。
 
 ## 第一次运行
 
-1. [下载 Pages-Deploy-Windows.zip](https://github.com/Chengeeker/forkedgetunnel/releases/download/pages-deploy-v1.0.1/Pages-Deploy-Windows.zip)，完整解压。包内根目录就是 `redeploy-pages.cmd`，配套的 `scripts/redeploy-pages.ps1` 已包含。不要在压缩包预览窗口里运行，也不要只复制一个 `.cmd`。已有完整源码仓库的用户也可直接运行仓库根目录同名文件。
+1. [下载 Pages-Deploy-Windows.zip](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip)，完整解压。包内根目录就是 `redeploy-pages.cmd`，配套的 `scripts/redeploy-pages.ps1` 已包含。不要在压缩包预览窗口里运行，也不要只复制一个 `.cmd`。已有完整源码仓库的用户也可直接运行仓库根目录同名文件。
 2. 为部署脚本准备 API Token。按 [新版 Token 创建教程](../README.md#kv-api-token) 进入账号策略，限定到目标账号。**初次部署需要 Cloudflare Pages → 编辑，以及 Workers KV 存储 → 编辑**，用于创建 KV；再次部署只需 Pages 编辑和 KV 读取（已有 KV 编辑权限也可）。英文对应 `Cloudflare Pages → Edit`、`Workers KV Storage → Edit / Read`。
 3. 双击脚本，选择 **1 或 2**，按提示填写项目名、Account ID 和部署 Token。已有本地配置时沿用原账号和 Token。
 4. 根据下述初次/再次流程补齐信息，核对目标并确认，随后自动执行并等待部署结果。
@@ -43,10 +47,10 @@
 
 脚本接着询问：
 
-- **GitHub 用户名/仓库名**：例如 `your-name/forkedgetunnel`，不要填完整网址；使用包含本 fork 代码和构建脚本的仓库。
+- **GitHub 仓库**：可直接粘贴 `https://github.com/your-name/forkedg`，脚本会自动识别用户名和仓库名；也可输入 `your-name/forkedg`。仓库内页面链接会提取前两段作为仓库地址；使用包含本 fork 代码和构建脚本的仓库。
 - **部署分支**：一般直接回车使用 `main`。
 - **后台 ADMIN 密码**：输入两次确认，以加密变量写入新项目。
-- **原 KV 命名空间 ID**：有旧数据时填写原 ID；没有则回车，脚本按固定名称 `forkedgetunnel-项目名-production-KV` 查找，存在则复用，不存在才创建。
+- **原 KV 命名空间 ID**：有旧数据时填写原 ID；没有则回车，脚本按新名称 `forkedg-项目名-production-KV` 查找，存在则复用，不存在才创建。再次部署始终保留已有 KV ID，不改旧命名空间名称。
 
 脚本在创建 Pages 项目时直接提供名称为 `KV` 的原生绑定，无需再去控制台补绑，也无需把部署 Token 放进 Worker 的环境变量。新项目默认只开启生产分支部署，避免预览环境与生产配置混用。自定义域名可在首次成功后按 README 添加。
 
@@ -93,7 +97,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\redeploy-pages
 
 这表示 Cloudflare 仍检测到项目的自定义域名关联，需要先解除关联才能删除项目。旧脚本漏了这一步，只备份域名并安排重建后恢复，因此会在这里停止；无需为此更换 KV ID 或重新创建命名空间。
 
-1. [下载包含修复的部署包](https://github.com/Chengeeker/forkedgetunnel/releases/download/pages-deploy-v1.0.1/Pages-Deploy-Windows.zip) 并完整解压，在原电脑、原 Windows 用户下双击 `redeploy-pages.cmd`。
+1. [下载包含修复的部署包](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip) 并完整解压，在原电脑、原 Windows 用户下双击 `redeploy-pages.cmd`。
 2. 脚本读取本机已有的 `prepared` 恢复记录，自动继续：备份当前域名列表、解除关联、删除重建、恢复原域名。此时不再显示初次/再次选择菜单。
 3. 不要提前手动删除项目，也不要清空 `%LOCALAPPDATA%\forkedgetunnel\PagesRedeploy`；其中保存了恢复配置所需的加密数据。
 

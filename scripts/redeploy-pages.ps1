@@ -129,16 +129,38 @@ function 选择部署方式 {
 }
 
 function 输入项目名称([string]$默认名称 = '') {
-    Write-Host '项目名称示例：my-tunnel（小写英文字母、数字、短横线，最长 58 位）。'
-    Write-Host '正确：my-tunnel；错误：https://my-tunnel.pages.dev/admin、my-tunnel.pages.dev、我的项目。'
+    Write-Host '项目名称示例：forkedg（小写英文字母、数字、短横线，最长 58 位）。'
+    Write-Host '正确：forkedg；错误：https://forkedg.pages.dev/admin、forkedg.pages.dev、我的项目。'
     Write-Host '初次部署：自己起一个名称；再次部署：填写 Cloudflare → Workers & Pages 中原项目的名称，不一定等于 GitHub 仓库名。'
     do {
         $提示 = if ($默认名称) { "项目名称（回车使用 $默认名称）" } else { '项目名称' }
         $名称 = (读取部署输入 $提示).Trim()
         if (-not $名称) { $名称 = $默认名称 }
         if ($名称 -cmatch '^[a-z0-9][a-z0-9-]{0,57}$') { return $名称 }
-        Write-Host '格式不正确，请只填项目名称，例如 my-tunnel，不含网址、斜杠、空格或下划线。'
+        Write-Host '格式不正确，请只填项目名称，例如 forkedg，不含网址、斜杠、空格或下划线。'
     } while ($true)
+}
+
+function 解析GitHub仓库地址([string]$输入) {
+    $值 = $输入.Trim()
+    $仓库 = $null
+    if ($值 -match '^(?<Owner>[A-Za-z0-9-]+)/(?<Repo>[A-Za-z0-9_.-]+)/?$') {
+        $仓库 = "$($Matches.Owner)/$($Matches.Repo)" -replace '(?i)\.git$', ''
+    } else {
+        $uri = $null
+        if (-not [Uri]::TryCreate($值, [UriKind]::Absolute, [ref]$uri) -or $uri.Scheme -ne 'https' -or $uri.Host -notin @('github.com', 'www.github.com') -or $uri.UserInfo) {
+            throw '仓库格式不正确，请粘贴 GitHub 仓库链接（例如 https://github.com/Chengeeker/forkedg）或 owner/repo。'
+        }
+        $路径段 = @($uri.AbsolutePath.Trim('/') -split '/')
+        if ($路径段.Count -lt 2) { throw 'GitHub 链接中没有识别到用户名和仓库名。' }
+        $Owner = [Uri]::UnescapeDataString($路径段[0])
+        $Repo = [Uri]::UnescapeDataString($路径段[1]) -replace '(?i)\.git$', ''
+        $仓库 = "$Owner/$Repo"
+    }
+    if ($仓库 -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') {
+        throw '仓库格式不正确，请粘贴 GitHub 仓库链接（例如 https://github.com/Chengeeker/forkedg）或 owner/repo。'
+    }
+    return $仓库
 }
 
 function 查找KV名称($状态, [string]$名称) {
@@ -155,9 +177,10 @@ function 查找KV名称($状态, [string]$名称) {
 }
 
 function 输入首次部署计划($状态) {
-    Write-Host 'GitHub 仓库示例：your-name/forkedgetunnel；必须已在 Cloudflare 的 GitHub 授权中允许访问。'
-    $仓库 = (读取部署输入 '你的 GitHub 用户名/仓库名（不要填完整网址）').Trim()
-    if ($仓库 -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' -or $仓库.EndsWith('.git')) { throw '仓库格式不正确，请填写 用户名/仓库名，例如 your-name/forkedgetunnel。' }
+    Write-Host '粘贴 GitHub 仓库链接或 owner/repo；必须已在 Cloudflare 的 GitHub 授权中允许访问。'
+    $仓库输入 = (读取部署输入 'GitHub 仓库链接或 owner/repo（例如 https://github.com/Chengeeker/forkedg）').Trim()
+    $仓库 = 解析GitHub仓库地址 $仓库输入
+    Write-Host "已识别 GitHub 仓库：$仓库"
     $分支 = (读取部署输入 '部署分支（回车使用 main）').Trim()
     if (-not $分支) { $分支 = 'main' }
     if ($分支 -notmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$' -or $分支.Contains('..')) { throw '分支格式不正确，请填写例如 main。' }
@@ -168,7 +191,7 @@ function 输入首次部署计划($状态) {
     $存储ID = (读取部署输入 '原 KV 命名空间 ID（可留空，不是名称 KV）').Trim()
     if ($存储ID -and $存储ID -notmatch '^[a-fA-F0-9]{32}$') { throw 'KV ID 格式不正确，应为 32 位十六进制 ID。' }
     $状态 | Add-Member -NotePropertyName kvId -NotePropertyValue $存储ID -Force
-    $状态 | Add-Member -NotePropertyName kvTitle -NotePropertyValue "forkedgetunnel-$($状态.name)-production-KV" -Force
+    $状态 | Add-Member -NotePropertyName kvTitle -NotePropertyValue "forkedg-$($状态.name)-production-KV" -Force
     $配置 = [pscustomobject]@{
         compatibility_date='2025-11-04'; build_image_major_version=3
         env_vars=[pscustomobject]@{ ADMIN=[pscustomobject]@{type='secret_text';value=$密码} }
@@ -411,7 +434,7 @@ function 启动重建程序 {
         }
     }
     $方式 = 选择部署方式
-    $名称 = if ($方式 -eq '2') { 输入项目名称 $状态.name } else { 输入项目名称 }
+    $名称 = if ($方式 -eq '2') { 输入项目名称 $状态.name } else { 输入项目名称 'forkedg' }
     $原状态 = $状态
     $账号 = if ($原状态) { $原状态.account } else { (读取部署输入 'Cloudflare Account ID（账号 ID，不是邮箱）').Trim() }
     if ($原状态) { $令牌 = $原状态.token } else {

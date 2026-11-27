@@ -1,4 +1,4 @@
-// forkedgetunnel offline tests by Chengeeker, 2026-10-02. GPL-2.0; see ../LICENSE.
+// forkedg offline tests by Chengeeker, 2026-10-02. GPL-2.0; see ../LICENSE.
 // Run from the repository root: node tests/local-clash.test.cjs
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const html = fs.readFileSync('admin/index.html', 'utf8');
@@ -38,6 +38,6 @@ vm.runInContext(source + pool + '\nglobalThis.api = {readLocalClashSettings, req
   const running = api.testLocalClashNodes(); await api.testLocalClashNodes(); await running;
   assert.equal(started, 1); assert(api.localClash.rows.every(row => row.status === '已停止')); assert.equal(api.localClash.run, null);
   api.bindLocalClashEvents(); assert(elements.clashConfigHelp.textContent.includes('https://test.example'));
-  events['forkedgetunnel:close'](); assert.equal(elements.clashSecret.value, ''); assert.equal(api.localClash.session, null);
+  events['forkedg:close'](); assert.equal(elements.clashSecret.value, ''); assert.equal(api.localClash.session, null);
   console.log('PASS: scripts compiled; loopback, filtering, encoding, native delay/sort, errors, cancellation, key/session cleanup. No network requests made.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

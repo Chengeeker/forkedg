@@ -1,6 +1,6 @@
 ﻿const Version = '2026-10-08 22:23:27';
 /*
- * forkedgetunnel - modified version of the upstream edgetunnel project.
+ * forkedg - modified version of the upstream edgetunnel project.
  * Upstream source: https://github.com/cmliu/edgetunnel
  * Fork modifications and additions by Chengeeker, 2026-09-30 and 2026-10-02.
  * 中文内部命名整理：Chengeeker，2026-11-03。
@@ -5644,7 +5644,7 @@ async function 获取免费家宽节点() {
 	const 接收响应 = await fetch(免费家宽节点源地址, {
 		headers: {
 			'Accept': 'text/plain',
-			'User-Agent': 'forkedgetunnel/家宽链式'
+			'User-Agent': 'forkedg/家宽链式'
 		},
 		cf: { cacheTtl: 1800, cacheEverything: true }
 	});
@@ -5688,7 +5688,7 @@ function 追加免费家宽证书(lines, field, value, anchors) {
 		lines.push(`    ${field}: *${anchors.get(key)}`);
 		return;
 	}
-	const anchor = `forkedgetunnel${field}${anchors.size + 1}`;
+	const anchor = `forkedg${field}${anchors.size + 1}`;
 	anchors.set(key, anchor);
 	lines.push(`    ${field}: &${anchor} |-`);
 	for (const pemLine of value.split('\n')) lines.push(`      ${pemLine}`);
@@ -5726,7 +5726,7 @@ async function 生成免费家宽订阅(运行配置, requestHost) {
 	const 家宽手选组名 = '🏠 家宽节点';
 	const 主选组名 = '🚀 节点选择';
 	const lines = [
-		'# forkedgetunnel 免费家宽链式订阅',
+		'# forkedg 免费家宽链式订阅',
 		'# 落地节点来自 VPN Gate 志愿者共享 OpenVPN 清单，不保证稳定或住宅属性',
 		'# 仅支持 mihomo / Clash Meta 1.19.25+，当前链路只承载 TCP',
 		'mixed-port: 7890',
@@ -5819,6 +5819,12 @@ async function 请求日志记录(环境绑定, 传入请求, 访问IP, 请求�
 				if (TG_JSON?.BotToken && TG_JSON?.ChatID) {
 					const 请求时间 = new Date(日志内容.TIME).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' });
 					const 请求URL = new URL(日志内容.URL);
+					const cpu = 运行配置.CF.Usage?.cpu;
+					const ms = (value) => Number.isFinite(value) ? `${(value / 1000).toFixed(2)} ms` : '暂无数据';
+					const cpuText = cpu?.workers && cpu?.pages
+						? `⏱ <b>近24小时 CPU 分位峰值（P50/P99）：</b>Workers ${ms(cpu.workers.p50PeakUs)}/${ms(cpu.workers.p99PeakUs)}；Pages ${ms(cpu.pages.p50PeakUs)}/${ms(cpu.pages.p99PeakUs)}\n` +
+							`⚠️ <b>资源超限估算（含 CPU、启动等限制）：</b>Workers ${Number.isFinite(cpu.workers.exceededResources) ? cpu.workers.exceededResources : 0}，Pages ${Number.isFinite(cpu.pages.exceededResources) ? cpu.pages.exceededResources : 0}\n`
+						: '';
 					const msg = `<b>#${运行配置.优选订阅生成.SUBNAME} 日志通知</b>\n\n` +
 						`📌 <b>类型：</b>#${日志内容.TYPE}\n` +
 						`🌐 <b>IP：</b><code>${日志内容.IP}</code>\n` +
@@ -5827,8 +5833,7 @@ async function 请求日志记录(环境绑定, 传入请求, 访问IP, 请求�
 						`🔗 <b>域名：</b><code>${请求URL.host}</code>\n` +
 						`🔍 <b>路径：</b><code>${请求URL.pathname + 请求URL.search}</code>\n` +
 						`🤖 <b>UA：</b><code>${日志内容.UA}</code>\n` +
-						`📅 <b>时间：</b>${请求时间}\n` +
-						`${运行配置.CF.Usage.success ? `📊 <b>请求用量：</b>${运行配置.CF.Usage.total}/${运行配置.CF.Usage.max} <b>${((运行配置.CF.Usage.total / 运行配置.CF.Usage.max) * 100).toFixed(2)}%</b>\n` : ''}`;
+						`📅 <b>时间：</b>${请求时间}\n` + cpuText;
 					await fetch(`https://api.telegram.org/bot${TG_JSON.BotToken}/sendMessage?chat_id=${TG_JSON.ChatID}&parse_mode=HTML&text=${encodeURIComponent(msg)}`, {
 						method: 'GET',
 						headers: {
@@ -6076,7 +6081,7 @@ async function 读取config_JSON(环境绑定, hostname, 用户凭据标识, 请
 		HOST: 首选主机,
 		HOSTS: [hostname],
 		UUID: 用户凭据标识,
-		_forkedgetunnelDefaultsVersion: 1,
+		_forkedgetunnelDefaultsVersion: 2,
 		PATH: "/",
 		ALPN: "",
 		协议类型: "v" + "le" + "ss",
@@ -6105,7 +6110,7 @@ async function 读取config_JSON(环境绑定, hostname, 用户凭据标识, 请
 				指定端口: -1,
 			},
 			SUB: null,
-			SUBNAME: "forkedgetunnel",
+			SUBNAME: "forkedg",
 			SUBUpdateTime: 3, // 订阅更新时间（小时）
 			TOKEN: await 计算双重摘要(hostname + 用户凭据标识),
 		},
@@ -6171,6 +6176,7 @@ async function 读取config_JSON(环境绑定, hostname, 用户凭据标识, 请
 				workers: 0,
 				total: 0,
 				max: 100000,
+				cpu: null,
 			},
 		}
 	};
@@ -6198,18 +6204,28 @@ async function 读取config_JSON(环境绑定, hostname, 用户凭据标识, 请
 		(运行配置.ECH === undefined || 运行配置.ECH === false) &&
 		(!反代配置[_p] || 反代配置[_p] === 'auto');
 	if (仍为原始默认配置) {
-		订阅生成配置.SUBNAME = 'forkedgetunnel';
+		订阅生成配置.SUBNAME = 'forkedg';
 		运行配置.ECH = true;
 		反代配置[_p] = 'proxyip.cmliussss.net';
-		运行配置._forkedgetunnelDefaultsVersion = 1;
+		运行配置._forkedgetunnelDefaultsVersion = 2;
 		try {
 			await 环境绑定.KV.put('config.json', JSON.stringify(运行配置, null, 2));
 		} catch (异常对象) {
 			if (异常对象?.存储接口错误) throw 异常对象;
-			console.warn('写入 forkedgetunnel 默认配置迁移失败:', 异常对象?.message || 异常对象);
+			console.warn('写入 forkedg 默认配置迁移失败:', 异常对象?.message || 异常对象);
 		}
 	}
-	if (!订阅生成配置.SUBNAME) 订阅生成配置.SUBNAME = 'forkedgetunnel';
+	if (运行配置._forkedgetunnelDefaultsVersion === 1 && 订阅生成配置.SUBNAME === 'forkedgetunnel') {
+		订阅生成配置.SUBNAME = 'forkedg';
+		运行配置._forkedgetunnelDefaultsVersion = 2;
+		try {
+			await 环境绑定.KV.put('config.json', JSON.stringify(运行配置, null, 2));
+		} catch (异常对象) {
+			if (异常对象?.存储接口错误) throw 异常对象;
+			console.warn('写入 forkedg 订阅名称迁移失败:', 异常对象?.message || 异常对象);
+		}
+	}
+	if (!订阅生成配置.SUBNAME) 订阅生成配置.SUBNAME = 'forkedg';
 	if (!反代配置[_p]) 反代配置[_p] = 'proxyip.cmliussss.net';
 
 	if (!运行配置.订阅转换配置.SUBLIST) 运行配置.订阅转换配置.SUBLIST = false;
@@ -6314,7 +6330,7 @@ async function 读取config_JSON(环境绑定, hostname, 用户凭据标识, 请
 	}
 
 	const 初始化CF_JSON = { Email: null, GlobalAPIKey: null, AccountID: null, APIToken: null, UsageAPI: null };
-	运行配置.CF = { ...初始化CF_JSON, Usage: { success: false, pages: 0, workers: 0, total: 0, max: 100000 } };
+	运行配置.CF = { ...初始化CF_JSON, Usage: { success: false, pages: 0, workers: 0, total: 0, max: 100000, cpu: null } };
 	try {
 		const CF_TXT = await 环境绑定.KV.get('cf.json');
 		if (!CF_TXT) {
@@ -6853,11 +6869,22 @@ function 获取SOCKS5账号(address, 默认端口 = 80) {
 
 async function 查询平台使用量(Email, GlobalAPIKey, AccountID, APIToken) {
 	const API = "https://api.cloudflare.com/client/v4";
-	const sum = (a) => a?.reduce((t, i) => t + (i?.sum?.requests || 0), 0) || 0;
+	const sum = (rows, from) => rows?.reduce((total, row) => {
+		const time = Date.parse(row?.dimensions?.datetime);
+		return time >= from ? total + Number(row?.sum?.requests || 0) : total;
+	}, 0) || 0;
+	const cpuStats = (rows) => {
+		const peak = (field) => rows?.reduce((value, row) => Number.isFinite(row?.quantiles?.[field]) ? Math.max(value ?? 0, row.quantiles[field]) : value, null) ?? null;
+		return {
+			exceededResources: rows?.reduce((total, row) => row?.dimensions?.status === 'exceededResources' ? total + Number(row?.sum?.requests || 0) : total, 0) || 0,
+			p50PeakUs: peak('cpuTimeP50'),
+			p99PeakUs: peak('cpuTimeP99'),
+		};
+	};
 	const cfg = { "Content-Type": "application/json" };
 
 	try {
-		if (!AccountID && (!Email || !GlobalAPIKey)) return { success: false, pages: 0, workers: 0, total: 0, max: 100000 };
+		if (!AccountID && (!Email || !GlobalAPIKey)) return { success: false, pages: 0, workers: 0, total: 0, max: 100000, cpu: null };
 
 		if (!AccountID) {
 			const r = await fetch(`${API}/accounts`, {
@@ -6872,20 +6899,34 @@ async function 查询平台使用量(Email, GlobalAPIKey, AccountID, APIToken) {
 		}
 
 		const now = new Date();
-		now.setUTCHours(0, 0, 0, 0);
+		const today = new Date(now);
+		today.setUTCHours(0, 0, 0, 0);
+		const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
 		const hdr = APIToken ? { ...cfg, "Authorization": `Bearer ${APIToken}` } : { ...cfg, "X-AUTH-EMAIL": Email, "X-AUTH-KEY": GlobalAPIKey };
 
 		const res = await fetch(`${API}/graphql`, {
 			method: "POST",
 			headers: hdr,
 			body: JSON.stringify({
-				query: `query getBillingMetrics($AccountID: String!, $filter: AccountWorkersInvocationsAdaptiveFilter_InputObject) {
+				query: `query getBillingMetrics($AccountID: String!, $since: Time!, $until: Time!) {
 					viewer { accounts(filter: {accountTag: $AccountID}) {
-						pagesFunctionsInvocationsAdaptiveGroups(limit: 1000, filter: $filter) { sum { requests } }
-						workersInvocationsAdaptive(limit: 10000, filter: $filter) { sum { requests } }
+						pagesFunctionsInvocationsAdaptiveGroups(limit: 10000, filter: {datetime_geq: $since, datetime_leq: $until}) {
+							dimensions { datetime status }
+							sum { requests }
+							quantiles { cpuTimeP50 cpuTimeP99 }
+						}
+						workersInvocationsAdaptive(limit: 10000, filter: {datetime_geq: $since, datetime_leq: $until}) {
+							dimensions { datetime status }
+							sum { requests }
+							quantiles { cpuTimeP50 cpuTimeP99 }
+						}
 					} }
 				}`,
-				variables: { AccountID, filter: { datetime_geq: now.toISOString(), datetime_leq: new Date().toISOString() } }
+				variables: {
+					AccountID,
+					since: since.toISOString(),
+					until: now.toISOString(),
+				}
 			})
 		});
 
@@ -6896,16 +6937,19 @@ async function 查询平台使用量(Email, GlobalAPIKey, AccountID, APIToken) {
 		const acc = result?.data?.viewer?.accounts?.[0];
 		if (!acc) throw new Error("未找到账户数据");
 
-		const pages = sum(acc.pagesFunctionsInvocationsAdaptiveGroups);
-		const workers = sum(acc.workersInvocationsAdaptive);
+		const pagesRows = acc.pagesFunctionsInvocationsAdaptiveGroups || [];
+		const workersRows = acc.workersInvocationsAdaptive || [];
+		const pages = sum(pagesRows, today.getTime());
+		const workers = sum(workersRows, today.getTime());
 		const total = pages + workers;
 		const max = 100000;
-		输出调试信息(`统计结果 - Pages: ${pages}, Workers: ${workers}, 总计: ${total}, 上限: 100000`);
-		return { success: true, pages, workers, total, max };
+		const cpu = { workers: cpuStats(workersRows), pages: cpuStats(pagesRows) };
+		输出调试信息(`统计结果 - Pages: ${pages}, Workers: ${workers}, 总计: ${total}, 上限: 100000, 资源超限估算: Workers ${cpu.workers.exceededResources}, Pages ${cpu.pages.exceededResources}`);
+		return { success: true, pages, workers, total, max, cpu };
 
 	} catch (异常对象) {
 		console.error('获取使用量错误:', 异常对象.message);
-		return { success: false, pages: 0, workers: 0, total: 0, max: 100000 };
+		return { success: false, pages: 0, workers: 0, total: 0, max: 100000, cpu: null };
 	}
 }
 

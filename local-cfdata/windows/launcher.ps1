@@ -2,7 +2,7 @@
 param([switch]$Install, [switch]$Uninstall, [switch]$Stop)
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'forkedgetunnel\CFData'
-$protocolKey = 'HKCU:\Software\Classes\forkedgetunnel-cfdata'
+$protocolKeys = @('HKCU:\Software\Classes\forkedg-cfdata', 'HKCU:\Software\Classes\forkedgetunnel-cfdata')
 $url = 'http://127.0.0.1:13336'
 $mutex = New-Object System.Threading.Mutex($false, 'Local\forkedgetunnel-cfdata-launcher')
 $locked = $false
@@ -10,7 +10,9 @@ try {
     $locked = $mutex.WaitOne(0)
     if (-not $locked) { exit }
     if ($Uninstall) {
-        if (Test-Path -LiteralPath $protocolKey) { Remove-Item -LiteralPath $protocolKey -Recurse }
+        foreach ($protocolKey in $protocolKeys) {
+            if (Test-Path -LiteralPath $protocolKey) { Remove-Item -LiteralPath $protocolKey -Recurse }
+        }
         Write-Host 'Browser launcher unregistered. CFData files and results were preserved.'
         exit
     }
@@ -31,12 +33,14 @@ try {
         # The URI is deliberately not passed to PowerShell or to the backend.
         $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $command = '"{0}" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{1}"' -f $powershell, (Join-Path $root 'launcher.ps1')
-        New-Item -Path $protocolKey -Force | Out-Null
-        Set-Item -LiteralPath $protocolKey -Value 'URL:forkedgetunnel CFData local launcher'
-        New-ItemProperty -LiteralPath $protocolKey -Name 'URL Protocol' -Value '' -Force | Out-Null
-        $commandKey = Join-Path $protocolKey 'shell\open\command'
-        New-Item -Path $commandKey -Force | Out-Null
-        Set-Item -LiteralPath $commandKey -Value $command
+        foreach ($protocolKey in $protocolKeys) {
+            New-Item -Path $protocolKey -Force | Out-Null
+            Set-Item -LiteralPath $protocolKey -Value 'URL:forkedg CFData local launcher'
+            New-ItemProperty -LiteralPath $protocolKey -Name 'URL Protocol' -Value '' -Force | Out-Null
+            $commandKey = Join-Path $protocolKey 'shell\open\command'
+            New-Item -Path $commandKey -Force | Out-Null
+            Set-Item -LiteralPath $commandKey -Value $command
+        }
         Write-Host 'Installed. The local optimizer button can now open CFData in your browser.'
     }
     $binary = Join-Path $root 'cfdata.exe'

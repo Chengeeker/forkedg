@@ -1,4 +1,4 @@
-﻿forkedgetunnel Windows 一键部署包
+﻿forkedg Windows 一键部署包
 
 先完整解压 ZIP，再双击 redeploy-pages.cmd。
 不要在压缩包预览窗口中直接运行，也不要只复制一个 CMD。
@@ -6,16 +6,16 @@
 1：初次部署——创建 Pages 项目，自动创建或复用 KV 并绑定。
 2：再次部署——备份原配置，保留原 KV，解除自定义域名关联，删除并重建同名 Pages 项目，再恢复域名。
 
-项目名称示例：my-tunnel
-正确：my-tunnel
-错误：https://my-tunnel.pages.dev/admin、my-tunnel.pages.dev、我的项目
+项目名称示例：forkedg（首次部署默认值，回车即可使用）
+正确：forkedg
+错误：https://forkedg.pages.dev/admin、forkedg.pages.dev、我的项目
 再次部署填写 Cloudflare Workers & Pages 中原项目的名称，不一定等于 GitHub 仓库名。
 再次部署的最后一步会显示目标项目名，核对后直接回车即确认删除并重建。输入其他内容取消。
 
 首次运行准备：
 - Cloudflare Account ID（账号 ID，不是邮箱或 Zone ID）。
 - 部署 API Token：目标账号的 Cloudflare Pages 编辑权限；初次创建 KV 需 KV 编辑，再次部署需 KV 读取（KV 编辑也可）。
-- 初次部署还需 GitHub 用户名/仓库名、分支、ADMIN 密码；仓库必须已在 Cloudflare 完成 GitHub 授权。
+- 初次部署还需 GitHub 仓库链接（脚本会识别并提取用户名/仓库名，也接受 owner/repo）、分支、ADMIN 密码；仓库必须已在 Cloudflare 完成 GitHub 授权。
 - 再次部署可能需要填写 ADMIN、运行时 KV Token 等原加密变量值。不要把 Token 发给别人。
 
 Token 过期或需要替换：双击 refresh-pages-token.cmd。
@@ -28,10 +28,10 @@ Token 过期或需要替换：双击 refresh-pages-token.cmd。
 Windows 自带的 PowerShell 即可使用，不需要安装 Git、Node.js 或 Wrangler。
 
 完整步骤及权限图文对应说明：
-https://github.com/Chengeeker/forkedgetunnel/blob/main/docs/pages-redeploy.md
+https://github.com/Chengeeker/forkedg/blob/main/docs/pages-redeploy.md
 
 这个包用于 Cloudflare Pages 部署。
 如果要在 Windows 上本地优选 IP，请下载另一个 CFData-Local-Windows 包：
-https://github.com/Chengeeker/forkedgetunnel/releases/tag/local-cfdata-v1.0.0
+https://github.com/Chengeeker/forkedg/releases/tag/local-cfdata-v1.0.0
 
 本部署脚本采用 GPL-2.0，配套源码 scripts/redeploy-pages.ps1 和 LICENSE 已包含在包内。

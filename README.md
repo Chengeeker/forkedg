@@ -1,15 +1,15 @@
 <!--
-forkedgetunnel is a modified fork of the upstream edgetunnel project.
+forkedg is a modified fork of the upstream edgetunnel project.
 Upstream source: https://github.com/cmliu/edgetunnel
 Fork modifications and additions by Chengeeker, 2026-09-30.
 The Worker and web source use GNU GPL version 2; see LICENSE.
 The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 -->
 
-# forkedgetunnel
+# forkedg
 
-[![Stars](https://img.shields.io/github/stars/Chengeeker/forkedgetunnel?style=flat-square&logo=github)](https://github.com/Chengeeker/forkedgetunnel/stargazers)
-[![License](https://img.shields.io/github/license/Chengeeker/forkedgetunnel?style=flat-square)](./LICENSE)
+[![Stars](https://img.shields.io/github/stars/Chengeeker/forkedg?style=flat-square&logo=github)](https://github.com/Chengeeker/forkedg/stargazers)
+[![License](https://img.shields.io/github/license/Chengeeker/forkedg?style=flat-square)](./LICENSE)
 
 基于 [cmliu/edgetunnel](https://github.com/cmliu/edgetunnel) 修改的 Cloudflare Worker / Pages 隧道与订阅管理项目。**本 README 按当前 fork 核对（2026-11-07），部署教程仅针对 Pages 关联 GitHub。** 上游教程、演示站和客户端推荐表不能代替本版本的操作说明或兼容性验证。
 
@@ -30,8 +30,8 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 
 | 你要做什么 | 下载与运行 |
 | --- | --- |
-| 初次部署或更新 Cloudflare Pages 项目 | [下载 Pages-Deploy-Windows.zip](https://github.com/Chengeeker/forkedgetunnel/releases/download/pages-deploy-v1.0.1/Pages-Deploy-Windows.zip)，完整解压，双击根目录的 **redeploy-pages.cmd** |
-| 在自己的 Windows 电脑上本地优选 IP | [下载 CFData 本地优选包](https://github.com/Chengeeker/forkedgetunnel/releases/download/local-cfdata-v1.0.0/CFData-Local-Windows-1.0.0.zip)，完整解压后运行 **install.cmd** |
+| 初次部署或更新 Cloudflare Pages 项目 | [下载 Pages-Deploy-Windows.zip](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip)，完整解压，双击根目录的 **redeploy-pages.cmd** |
+| 在自己的 Windows 电脑上本地优选 IP | [下载 CFData 本地优选包](https://github.com/Chengeeker/forkedg/releases/download/local-cfdata-v1.0.0/CFData-Local-Windows-1.0.0.zip)，完整解压后运行 **install.cmd** |
 
 部署包已包含 CMD、配套 PowerShell 脚本和中文使用说明，不需要再下载整个源码仓库。不要在 ZIP 内直接运行，也不要只复制单个 CMD。部署步骤与权限见 [Windows 部署教程](./docs/pages-redeploy.md)。
 
@@ -39,7 +39,7 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 2. [首次使用与订阅](#first-use)：确认保存成功，选择订阅模式，再导入客户端。
 3. [在线优选 IP / 域名](#online-optimize) 或 [Windows 本地优选](#windows-cfdata)：测试后使用自定义订阅模式保存结果。
 4. 需要调整配置时查看 [环境变量](#environment-variables)、[升级与排错](#maintenance)。
-5. 也可使用 [Windows 部署脚本](./docs/pages-redeploy.md)：输入 **1 初次部署**，自动准备原生 KV 并创建项目；输入 **2 再次部署**，保留原 KV，备份配置并解除自定义域名关联后删除重建，再恢复原域名。旧版遇到 `8000028` 时，按 [恢复说明](./docs/pages-redeploy.md#pages-domain-delete-error) 更新脚本后继续。
+5. 也可使用 [Windows 部署脚本](./docs/pages-redeploy.md)：首次部署的项目名默认是 **`forkedg`**，回车即可使用；输入 **1 初次部署** 自动准备原生 KV 并创建项目；输入 **2 再次部署** 仍按原流程删除并重建同名 Pages 项目，保留原 KV、备份配置并恢复原域名。旧版遇到 `8000028` 时，按 [恢复说明](./docs/pages-redeploy.md#pages-domain-delete-error) 更新脚本后继续。
 
 **已经部署且只填了 `ADMIN` 的项目，请按 [已有项目补救步骤](#existing-pages-recovery) 操作。** 旧部署补变量后仍需一次新部署；首次填齐的项目无需补绑再部署。
 
@@ -76,7 +76,7 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 下面使用 **个人资料入口**。新版创建页会显示 **Policies**，中文页面也可能保留部分英文。**新版不用找“创建自定义令牌”按钮，也没有单独的“Account Resources（账号资源）”区域**，直接按下面操作：
 
 1. 打开 [我的个人资料 → API 令牌](https://dash.cloudflare.com/profile/api-tokens)，点击 **创建令牌**。如果已经看到“令牌名称”和“Policies”，就已进入创建页。
-2. 在 **令牌名称** 填 `forkedgetunnel-kv`，方便以后识别用途。
+2. 在 **令牌名称** 填 `forkedg-kv`，方便以后识别用途。
 3. 在 **Policies** 下点击 **从头开始（Custom）**，在菜单选择 **Start with an Account policy**（创建账号级策略）。页面会展开 **Edit 帐户 policy** 编辑区。
 4. 编辑区的规则保留 **包括**；打开旁边的 **帐户** 下拉框，将默认的 **所有帐户** 改为 **Pages 项目所属的那个账号**。它应与第一步复制的 `CLOUDFLARE_ACCOUNT_ID` 对应。
 5. 在 **搜索权限组……** 中输入 `KV`，找到 **开发人员平台 → Workers KV 存储**，只勾选右侧的 **编辑**。英文界面对应 **Workers KV Storage → Edit**。**编辑已包含创建、读取、写入和列出权限，不用再单独勾“读取”**。这里只配置 Worker 运行时的 KV 存储，所需权限为这一项；若用于 [Windows 部署脚本](./docs/pages-redeploy.md)，还需 **Cloudflare Pages 编辑 / Pages Write**，不要选成 **Page Rules（页面规则）**。
@@ -90,15 +90,15 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 
 **第三步：确定一个固定的存储名称。**
 
-- 如果这是新项目，没有需要保留的配置，`KV_NAMESPACE_NAME` 可以填 `forkedgetunnel-myproject-production-KV`，将 `myproject` 换成你的项目名即可。**这是自己填写的名称，不用预先创建，也不是命名空间 ID。**
-- 填好后保持不变：以后换域名、改管理员密码或更新代码，都继续用这个名称。另一个项目应使用另一个名称；预览环境可用 `forkedgetunnel-myproject-preview-KV`，避免修改生产配置。
+- 如果这是新项目，没有需要保留的配置，`KV_NAMESPACE_NAME` 可以填 `forkedg-myproject-production-KV`，将 `myproject` 换成你的项目名即可。**这是自己填写的名称，不用预先创建，也不是命名空间 ID。**
+- 填好后保持不变：以后换域名、改管理员密码或更新代码，都继续用这个名称。另一个项目应使用另一个名称；预览环境可用 `forkedg-myproject-preview-KV`，避免修改生产配置。旧项目原有的 KV 名称无需改动。
 - **如果原来已经有 KV 配置要保留，改填 `KV_NAMESPACE_ID` 为原命名空间 ID，并优先使用这个 ID。** 可到控制台的 KV 命名空间详情中复制 ID；不要随便填一个新名称，否则会选到一份新的空配置。上一个版本自动创建过命名空间的，也按这个方法使用原 ID，或准确填写它原来的名称。
 
 #### 新建 Pages 项目：首次保存并部署前填齐
 
 1. 部署 CF Pages：
-   - 在 GitHub 上 Fork [本仓库](https://github.com/Chengeeker/forkedgetunnel)，使用自己的仓库作为部署来源。
-   - 在 CF Pages 控制台中选择 `连接到 Git` 后，选中你自己的 `forkedgetunnel` 仓库，进入构建设置，生产分支选择 `main`。框架选择 `None`，构建命令填写 `node scripts/prepare-pages.cjs`，构建输出目录填写 `dist`，根目录保留仓库根目录；使用 V2 或更新的构建系统及 Node.js 20 或以上版本。
+   - 在 GitHub 上 Fork [本仓库](https://github.com/Chengeeker/forkedg)，使用自己的仓库作为部署来源。
+   - 在 CF Pages 控制台中选择 `连接到 Git` 后，选中你自己的 Fork 仓库，进入构建设置，生产分支选择 `main`。Pages 项目默认名为 `forkedg`，仓库名可独立设置。框架选择 `None`，构建命令填写 `node scripts/prepare-pages.cjs`，构建输出目录填写 `dist`，根目录保留仓库根目录；使用 V2 或更新的构建系统及 Node.js 20 或以上版本。
    - 在**首次保存并部署前**展开 **Environment variables（环境变量）**，逐项添加下表四个变量。变量名按表格原样填写，不带空格；不要新增名为 `KV` 的普通文本变量：
 
      | 变量名 | 值填写什么 | 保存方式 |
@@ -106,7 +106,7 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
      | `ADMIN` | 自己设置的后台登录密码 | 建议加密 |
      | `CLOUDFLARE_ACCOUNT_ID` | 上面第一步复制的 Account ID | 普通文本 |
      | `CLOUDFLARE_API_TOKEN` | 上面第二步创建的 Token 完整值 | **加密 / Secret** |
-     | `KV_NAMESPACE_NAME` | 上面第三步确定的固定名称，例如 `forkedgetunnel-myproject-production-KV` | 普通文本 |
+     | `KV_NAMESPACE_NAME` | 上面第三步确定的固定名称，例如 `forkedg-myproject-production-KV` | 普通文本 |
 
    - 有原数据时，用 `KV_NAMESPACE_ID` 替换表中的 `KV_NAMESPACE_NAME`，值填原命名空间 ID。两者同时填写时，ID 优先。
    - 核对四项填写完整后，再点击 **Save and Deploy（保存并部署）**。Token 仅填入 Cloudflare 的加密变量，不放到 GitHub、README 或聊天里。
@@ -156,7 +156,7 @@ Pages 变量、加密选项和部署生效规则见 [Cloudflare 官方说明](ht
 ## 首次使用与订阅
 
 1. 打开部署域名的 `/admin`，输入 `ADMIN` 密码。修改一项配置、保存并重新打开页面，确认数据仍在；登录页能打开不代表存储已就绪。
-2. 检查协议、传输和优选订阅设置。新配置默认使用 **VLESS、WebSocket、ECH 开启、随机优选 16 个地址**，订阅名称为 `forkedgetunnel`；反代设置中的初始 ProxyIP 为 `proxyip.cmliussss.net`。已有配置、环境变量及手动修改可能覆盖这些值，以面板实际显示为准。
+2. 检查协议、传输和优选订阅设置。新配置默认使用 **VLESS、WebSocket、ECH 开启、随机优选 16 个地址**，订阅名称为 `forkedg`；反代设置中的初始 ProxyIP 为 `proxyip.cmliussss.net`。仍使用旧默认名称的配置会自动改为 `forkedg`，手动修改过的名称会保留。
 3. 使用自己的地址或优选结果时，将 **优选订阅模式** 设为 **自定义订阅（支持汇聚订阅）**，检查“自定义优选地址”后保存。随机优选模式不会按这份自定义列表下发节点。
 4. 在“获取节点链接”中复制客户端对应的链接，例如普通节点/订阅、Clash 订阅或 Sing-box 订阅。更改配置后，在客户端更新订阅；仅刷新管理页面不会更新客户端已导入的节点。
 
@@ -181,11 +181,11 @@ IP 库独立于线路检测显示。**CF 官方网段 v4/v6（内置）**可直�
 
 “本地优选IP”会唤起 Windows 本机的 **CFData-WEB v1.8.5**，并在浏览器打开 `http://127.0.0.1:13336`。
 
-1. 首次使用[下载 Windows 启动包](https://github.com/Chengeeker/forkedgetunnel/releases/download/local-cfdata-v1.0.0/CFData-Local-Windows-1.0.0.zip)，解压后双击 `install.cmd`。安装完成会自动打开本地页面。
+1. 首次使用[下载 Windows 启动包](https://github.com/Chengeeker/forkedg/releases/download/local-cfdata-v1.0.0/CFData-Local-Windows-1.0.0.zip)，解压后双击 `install.cmd`。安装完成会自动打开本地页面。
 2. 以后直接点管理面板的“本地优选IP”。浏览器首次询问是否打开本机程序时需要确认；网页不能代替首次安装。
 3. 在本地页面完成优选，将结果**手动复制**回管理面板的“自定义优选地址”，选择自定义订阅模式并保存，再在客户端更新订阅。当前不会自动回传 CFData 结果。
 
-支持 Windows x64 / ARM64，安装到当前用户的 `%LOCALAPPDATA%\forkedgetunnel\CFData`，只监听本机，不设置开机自启。重复点击复用已有服务，使用结束可运行启动包中的 `stop.cmd`。Android 直接导入配置好的订阅链接，不提供 Android 本机启动器。安装、停止、卸载及构建详见 [本地启动器说明](./local-cfdata/README.md)。
+支持 Windows x64 / ARM64，安装数据保存在当前用户的 `%LOCALAPPDATA%\forkedgetunnel\CFData`（保留旧目录以复用现有数据），只监听本机，不设置开机自启。重复点击复用已有服务，使用结束可运行启动包中的 `stop.cmd`。Android 直接导入配置好的订阅链接，不提供 Android 本机启动器。安装、停止、卸载及构建详见 [本地启动器说明](./local-cfdata/README.md)。
 
 ## 可选免费家宽链式
 
@@ -204,7 +204,7 @@ IP 库独立于线路检测显示。**CF 官方网段 v4/v6（内置）**可直�
 | `ADMIN` | 后台登录密码，请自行设置长密码；建议以加密变量保存。只填此项不能提供持久化存储。 |
 | `CLOUDFLARE_ACCOUNT_ID` | 无原生 `KV` 绑定时使用的账号 ID，必须与 Token 授权账号一致。 |
 | `CLOUDFLARE_API_TOKEN` | 无原生绑定时使用的 Token 完整值，需 Workers KV Storage 编辑权限；必须加密保存。 |
-| `KV_NAMESPACE_NAME` | 新项目自定的固定、专用名称，如 `forkedgetunnel-myproject-production-KV`；自动创建或复用，预览环境使用另一名称。 |
+| `KV_NAMESPACE_NAME` | 新项目自定的固定、专用名称，如 `forkedg-myproject-production-KV`；自动创建或复用，预览环境使用另一名称。 |
 | `KV_NAMESPACE_ID` | 使用原数据时填写原命名空间 ID；优先于名称，不自动替换失效 ID。与名称二选一即可。 |
 | `KEY` | 可选的快速订阅路径密钥，也参与默认 UUID 派生；自定值可通过 `/<KEY的值>` 获取节点，应当作为凭据保管。 |
 | `UUID` | 可选的有效 UUIDv4，用来固定节点凭据；未填写或格式无效时按 `ADMIN` 与 `KEY` 派生。 |
@@ -246,7 +246,7 @@ IP 库独立于线路检测显示。**CF 官方网段 v4/v6（内置）**可直�
 
 ## 升级与排错
 
-可双击仓库中的 **`redeploy-pages.cmd`**，输入 **1 初次部署 / 2 再次部署**。项目名只填 `my-tunnel` 这样的名称，不要填 `https://my-tunnel.pages.dev/admin`。选择 1 自动准备原生 KV 并创建项目；选择 2 保留原 KV，备份配置后删除并重建同名项目、恢复变量及绑定，然后等待部署结果。**再次部署不要先手动删除项目。** 重建期间会中断服务且旧部署历史不保留，完整操作见 [Windows 部署说明](./docs/pages-redeploy.md)。
+可双击仓库中的 **`redeploy-pages.cmd`**，输入 **1 初次部署 / 2 再次部署**。项目名只填 `forkedg` 这样的名称，不要填完整网址；初次部署直接回车使用默认名称。选择 1 自动准备原生 KV 并创建项目；选择 2 保留原 KV，备份配置后删除并重建同名项目、恢复变量及绑定，然后等待部署结果。**再次部署不要先手动删除项目。** 重建期间会中断服务且旧部署历史不保留，完整操作见 [Windows 部署说明](./docs/pages-redeploy.md)。初次部署询问 GitHub 仓库时，可粘贴仓库链接（如 `https://github.com/Chengeeker/forkedg`），脚本会自动识别用户名和仓库名；也可输入 `Chengeeker/forkedg`。这与 Cloudflare Pages 项目名是两个不同输入。
 
 Pages 关联的是你自己的 GitHub 仓库和生产分支。更新代码后，检查 Pages 新部署是否成功，再刷新管理页面；客户端仍需更新订阅。持续使用同一 KV 名称 / ID，不要删除旧命名空间。不要直接用上游 `_worker.js` 或面板覆盖本 fork：那会丢失本版本修改；同步上游时需要审查冲突及功能差异。
 

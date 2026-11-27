@@ -1,5 +1,5 @@
 <!--
-  forkedgetunnel - modified version of the upstream edgetunnel project.
+  forkedg - modified version of the upstream edgetunnel project.
   Upstream source: https://github.com/cmliu/edgetunnel
   Fork modifications and additions by Chengeeker, 2026-09-30, 2026-10-02 and 2026-10-04.
   Distributed under the GNU General Public License, version 2;
@@ -11383,7 +11383,7 @@
 					<!-- Cloudflare 可用请求数统计 -->
 					<div class="form-group notification-row">
 						<label>
-							Cloudflare Workers/Pages 可用请求数统计
+							Cloudflare Workers/Pages 用量（请求配额 / 通知 CPU）
 						</label>
 						<div class="notification-controls">
 							<button type="button" class="btn btn-notification-config"
@@ -11447,7 +11447,7 @@
 					</svg>
 				</button>
 				<!-- GitHub 链接 -->
-				<a href="https://github.com/Chengeeker/forkedgetunnel" target="_blank" rel="noopener" class="social-link"
+				<a href="https://github.com/Chengeeker/forkedg" target="_blank" rel="noopener" class="social-link"
 					title="GitHub">
 					<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
 						<path fill="currentColor"
@@ -11490,7 +11490,7 @@
 	<div class="modal-overlay" id="versionInfoModal" onclick="closeVersionInfoModal(event)">
 		<div class="modal version-info-modal" onclick="event.stopPropagation()">
 			<button type="button" class="modal-close" onclick="closeVersionInfoModal()">×</button>
-			<h2 class="version-info-title">🚀 关于 forkedgetunnel</h2>
+			<h2 class="version-info-title">🚀 关于 forkedg</h2>
 			<div class="version-info-summary state-outdated" id="versionInfoSummary">
 				<p id="latestVersionInfoText" class="version-info-line"><strong>最新版本:</strong> <span
 						id="latestVersionInfoValue">v0</span></p>
@@ -11698,13 +11698,13 @@
 	<div class="modal-overlay" id="cloudflareConfigModal">
 		<div class="modal" onclick="event.stopPropagation()">
 			<button type="button" class="modal-close" onclick="closeCloudflareConfigModal()">×</button>
-			<h2 class="subapi-modal-title">☁️ Workers/Pages 可用请求数统计</h2>
+			<h2 class="subapi-modal-title">☁️ Cloudflare 统计数据源</h2>
 
 			<!-- 请求方案选择 -->
 			<div class="form-group subapi-form-group">
 				<label>请选择统计方案</label>
 				<select id="cloudflareAuthMethod" title="请求统计方案" onchange="updateCloudflareAuthMethod()">
-					<option id="usageapiOption" value="usageapi">UsageAPI（支持多账号统计）</option>
+					<option id="usageapiOption" value="usageapi">UsageAPI（多账号请求量；不含 CPU）</option>
 					<option value="accountid">Account ID + API Token</option>
 					<option value="email">Email + Global API Key</option>
 				</select>
@@ -11744,7 +11744,7 @@
 						placeholder="https://usagepanel.pages.dev/usage.json?token=4941477918857b30d8234ac19441ebb2">
 					<small style="font-size: 12px; color: #9ca3af; margin-top: 6px; display: block;">💡 支持多账号汇总，可通过部署 <a
 							href="https://github.com/cmliu/CF-Workers-UsagePanel" target="_blank" rel="noopener"
-							style="color: #3b82f6; text-decoration: none;">UsagePanel</a> 项目获取 UsageAPI 地址</small>
+							style="color: #3b82f6; text-decoration: none;">UsagePanel</a> 项目获取 UsageAPI 地址。此方案只提供请求量；消息通知中的 CPU 统计需使用下方 Cloudflare API 凭据</small>
 				</div>
 			</div>
 
@@ -11817,8 +11817,8 @@
 					<a class="btn btn-secondary" href="http://127.0.0.1:13336" target="_blank" rel="noopener">打开已运行的本地网页</a>
 				</div>
 				<div class="local-tool-actions">
-					<a class="btn btn-primary" href="https://github.com/Chengeeker/forkedgetunnel/releases/download/local-cfdata-v1.0.0/CFData-Local-Windows-1.0.0.zip" target="_blank" rel="noopener">下载 Windows 启动包</a>
-					<a class="btn btn-secondary" href="https://github.com/Chengeeker/forkedgetunnel/blob/main/local-cfdata/README.md" target="_blank" rel="noopener">安装与使用说明</a>
+					<a class="btn btn-primary" href="https://github.com/Chengeeker/forkedg/releases/download/local-cfdata-v1.0.0/CFData-Local-Windows-1.0.0.zip" target="_blank" rel="noopener">下载 Windows 启动包</a>
+					<a class="btn btn-secondary" href="https://github.com/Chengeeker/forkedg/blob/main/local-cfdata/README.md" target="_blank" rel="noopener">安装与使用说明</a>
 				</div>
 			</div>
 			<p class="local-optimize-footer">仅本机 127.0.0.1:13336；结束后可运行 stop.cmd 停止服务。安卓直接导入 Windows 配置好的订阅链接。</p>
@@ -14485,7 +14485,7 @@
 						if (!localClash.run) $("#clashTestBtn").disabled = true;
 					};
 					window.addEventListener("pagehide", closeLocalClash);
-					window.addEventListener("forkedgetunnel:close", closeLocalClash);
+					window.addEventListener("forkedg:close", closeLocalClash);
 				}
 
 				function generateApplicationProxyConfig(text) {
@@ -14505,7 +14505,7 @@
 						return { port, node };
 					});
 					const yaml = "# 添加到本地覆写，合并已有 listeners；不要替换完整订阅\nlisteners:\n" + entries.map(({ port, node }) =>
-						"  - name: forkedgetunnel-app-" + port + "\n    type: mixed\n    listen: 127.0.0.1\n    port: " + port + "\n    udp: false\n    users: []\n    proxy: " + JSON.stringify(node)
+						"  - name: forkedg-app-" + port + "\n    type: mixed\n    listen: 127.0.0.1\n    port: " + port + "\n    udp: false\n    users: []\n    proxy: " + JSON.stringify(node)
 					).join("\n") + "\n";
 					return { yaml, addresses: entries.map(({ port, node }) => node + "\nHTTP: http://127.0.0.1:" + port + "\nSOCKS5: socks5://127.0.0.1:" + port).join("\n\n") };
 				}
@@ -14528,7 +14528,7 @@
 						} catch (error) { $("#appProxyStatus").textContent = error.message; }
 					});
 					$("#appProxyDownloadBtn").addEventListener("click", () => {
-						if ($("#appProxyYaml").value) downloadTextFile("forkedgetunnel-app-listeners.yaml", $("#appProxyYaml").value, "text/yaml;charset=utf-8");
+						if ($("#appProxyYaml").value) downloadTextFile("forkedg-app-listeners.yaml", $("#appProxyYaml").value, "text/yaml;charset=utf-8");
 					});
 				}
 
@@ -18143,9 +18143,9 @@
 		let pendingSSTLSPreviousValue = null;
 		const LOW_PERF_STORAGE_KEY = 'adminLowPerformanceMode';
 		let performanceRecheckScheduled = false;
-		const WORKER_VERSION_SOURCE_URL = 'https://raw.githubusercontent.com/Chengeeker/forkedgetunnel/main/_worker.js';
-		const PAGES_ZIP_DOWNLOAD_URL = 'https://github.com/Chengeeker/forkedgetunnel/archive/refs/heads/main.zip';
-		const CHANGELOG_RAW_URL = 'https://raw.githubusercontent.com/Chengeeker/forkedgetunnel/refs/heads/main/CHANGELOG';
+		const WORKER_VERSION_SOURCE_URL = 'https://raw.githubusercontent.com/Chengeeker/forkedg/main/_worker.js';
+		const PAGES_ZIP_DOWNLOAD_URL = 'https://github.com/Chengeeker/forkedg/archive/refs/heads/main.zip';
+		const CHANGELOG_RAW_URL = 'https://raw.githubusercontent.com/Chengeeker/forkedg/refs/heads/main/CHANGELOG';
 		const HTTPS_PROXY_MIN_VERSION = 20260413174651;
 		const TURN_SSTP_PROXY_MIN_VERSION = 20260504172138;
 		const CHAIN_PROXY_MIN_VERSION = 20260506175102;
@@ -19962,7 +19962,7 @@
 				renderUI();
 				loadVersionByUUID(currentConfig.UUID);
 				// 设置网页标题
-				document.title = `${currentConfig.优选订阅生成?.SUBNAME || 'forkedgetunnel'} 设置页面 - 管理后台`;
+				document.title = `${currentConfig.优选订阅生成?.SUBNAME || 'forkedg'} 设置页面 - 管理后台`;
 			} catch (error) {
 				updateVersionBadge('');
 				showToast('加载配置失败: ' + error.message, 'error');
@@ -19971,7 +19971,7 @@
 
 		function renderUI() {
 			// 标题
-			document.getElementById('pageTitle').textContent = (currentConfig.优选订阅生成?.SUBNAME || 'forkedgetunnel') + ' 设置页面';
+			document.getElementById('pageTitle').textContent = (currentConfig.优选订阅生成?.SUBNAME || 'forkedg') + ' 设置页面';
 
 			// 检查 CF 使用情况并显示模块
 			const cfUsageModule = document.getElementById('cfUsageModule');
@@ -22000,7 +22000,7 @@
 
 			await saveConfigToServer('config');
 			// 更新网页标题
-			document.title = `${currentConfig.优选订阅生成?.SUBNAME || 'forkedgetunnel'}设置页面 - 管理后台`;
+			document.title = `${currentConfig.优选订阅生成?.SUBNAME || 'forkedg'}设置页面 - 管理后台`;
 		}
 
 		async function saveEch() {
@@ -24010,7 +24010,7 @@
 					statusEl.style.background = 'linear-gradient(135deg, #ef4444 0, #dc2626 100%)';
 					statusEl.style.padding = '16px';
 					statusEl.style.borderRadius = '8px';
-					statusEl.innerHTML = '❌ <strong>后端版本过旧</strong><br/><small style="opacity: 0.9;">请升级 forkedgetunnel 代码</small>';
+					statusEl.innerHTML = '❌ <strong>后端版本过旧</strong><br/><small style="opacity: 0.9;">请升级 forkedg 代码</small>';
 					document.getElementById('proxyConfirmBtn').disabled = true;
 					document.getElementById('proxyConfirmBtn').style.opacity = '0.5';
 				} else if (data.success === false) {
@@ -24554,7 +24554,7 @@
 
 				const data = await response.json();
 				if (!Object.prototype.hasOwnProperty.call(data, 'success')) {
-					showChainProxyStatus('❌ <strong>后端版本过旧</strong><br><small style="opacity: 0.9;">请升级 forkedgetunnel 代码</small>', 'error', true);
+					showChainProxyStatus('❌ <strong>后端版本过旧</strong><br><small style="opacity: 0.9;">请升级 forkedg 代码</small>', 'error', true);
 					return;
 				}
 
@@ -25633,9 +25633,10 @@
 		// 打开 Cloudflare 配置模态框
 		function openCloudflareConfigModal() {
 			document.getElementById('cloudflareConfigModal').classList.add('show');
+			const usageAPI = currentConfig.CF?.UsageAPI || '';
 
-			// 默认选择第一个方案
-			document.getElementById('cloudflareAuthMethod').value = 'accountid';
+			// 回填已保存的 UsageAPI 地址；Cloudflare 密钥仍保持不回显。
+			document.getElementById('cloudflareAuthMethod').value = usageAPI ? 'usageapi' : 'accountid';
 			updateCloudflareAuthMethod();
 
 			// 清空输入框
@@ -25643,7 +25644,7 @@
 			document.getElementById('cloudflareGlobalAPIKey').value = '';
 			document.getElementById('cloudflareAccountID').value = '';
 			document.getElementById('cloudflareAPIToken').value = '';
-			document.getElementById('cloudflareUsageAPI').value = '';
+			document.getElementById('cloudflareUsageAPI').value = usageAPI;
 
 			// 重置状态和保存按钮
 			document.getElementById('cloudflareStatus').style.display = 'none';
@@ -25784,7 +25785,10 @@
 					statusEl.style.background = 'linear-gradient(135deg, #10b981 0, #059669 100%)';
 					const maxQuota = data.max || 100000;
 					const percentage = (data.total / maxQuota * 100).toFixed(2);
-					statusEl.textContent = `✅ 验证成功！ 今天的请求配额: ${data.total}/${maxQuota} (${percentage}%)`;
+					const cpuStatus = data.cpu?.workers && data.cpu?.pages
+						? ` 近24小时 CPU P99分组峰值：Workers ${Number.isFinite(data.cpu.workers.p99PeakUs) ? (data.cpu.workers.p99PeakUs / 1000).toFixed(2) + ' ms' : '-'}，Pages ${Number.isFinite(data.cpu.pages.p99PeakUs) ? (data.cpu.pages.p99PeakUs / 1000).toFixed(2) + ' ms' : '-'}；资源超限估算 ${data.cpu.workers.exceededResources ?? 0}/${data.cpu.pages.exceededResources ?? 0}（Workers/Pages）。`
+						: ' 此来源不含 CPU 指标，通知中不会显示 CPU 统计。';
+					statusEl.textContent = `✅ 验证成功！ 今天的请求配额: ${data.total}/${maxQuota} (${percentage}%)。${cpuStatus}`;
 					confirmBtn.disabled = false;
 					confirmBtn.style.opacity = '1';
 					confirmBtn.dataset.testPassed = 'true';
@@ -26116,7 +26120,7 @@
 		function closeOnlineOptimizeModal(event) {
 			if (event && event.target !== event.currentTarget) return;
 			const optimizeFrame = document.getElementById('onlineOptimizeFrame');
-			if (optimizeFrame && optimizeFrame.dataset.loaded) optimizeFrame.contentWindow.dispatchEvent(new Event('forkedgetunnel:close'));
+			if (optimizeFrame && optimizeFrame.dataset.loaded) optimizeFrame.contentWindow.dispatchEvent(new Event('forkedg:close'));
 			const modal = document.getElementById('onlineOptimizeModal');
 			if (modal) modal.classList.remove('show');
 

@@ -22,6 +22,7 @@ assert(elements.cfdataLaunchStatus.textContent.includes('订阅链接'));
 const native = fs.readFileSync('local-cfdata/windows/launcher.ps1','utf8');
 assert(native.includes("'127.0.0.1', '-port', '13336'"));
 assert(native.includes('SHA-256 mismatch')); assert(!native.includes('%1'));
+assert(native.includes('HKCU:\\Software\\Classes\\forkedg-cfdata'));
 assert(native.includes('HKCU:\\Software\\Classes\\forkedgetunnel-cfdata'));
 const upstream = JSON.parse(fs.readFileSync('local-cfdata/upstream.json','utf8'));
 assert.equal(Object.keys(upstream.assets).length, 2);
