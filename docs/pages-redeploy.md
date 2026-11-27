@@ -1,15 +1,15 @@
 # Windows 初次 / 再次部署 Pages 脚本
 
-[下载 Windows 部署包](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip)，完整解压后双击根目录的 **`redeploy-pages.cmd`**，先选择：
+[下载 Windows 部署包](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.1/Pages-Deploy-Windows.zip)，完整解压后双击根目录的 **`redeploy-pages.cmd`**，先选择：
 
-v1.1.0 下载包包含 `forkedg` 首次部署默认项目名及 GitHub 仓库链接识别。粘贴仓库页或仓库内页面链接时，脚本会自动提取用户名和仓库名。
+v1.1.1 下载包还会识别已删除的 KV 命名空间，并指导你手动删除失效绑定的 Pages 项目，再用新 KV 做初次部署。`forkedg` 默认项目名及 GitHub 仓库链接识别也已包含在包内。
 
 ```text
 1：初次部署（创建新项目）
 2：再次部署（保留 KV，删除并重建已有项目）
 ```
 
-选 1 会创建新 Pages 项目，自动创建/复用 KV 并绑定；选 2 会先备份原配置，再删除并重建同名项目。**再次部署不要提前手动删除项目。** 选 1 却发现同名项目，或选 2 却找不到项目时，都会停止并提示，不会擅自切换模式。发现未完成的操作时优先恢复，不重新选择，避免丢失恢复记录。
+选 1 会创建新 Pages 项目，自动创建/复用 KV 并绑定；选 2 会先备份原配置，再删除并重建同名项目。正常更新时不要提前手动删除项目。选项 2 如果发现项目原先绑定的 KV 已被删除，会停止并明确提示恢复办法：保留新 KV，手动删除失效绑定的 Pages 项目，再选择 1 重建。发现未完成的操作时优先恢复，不重新选择，避免丢失恢复记录。
 
 首次部署项目名默认填入 `forkedg`，可直接回车使用；选择 2 仍沿用 Cloudflare 中原项目名和原 KV，不会把已有项目改名。
 
@@ -30,7 +30,7 @@ v1.1.0 下载包包含 `forkedg` 首次部署默认项目名及 GitHub 仓库链
 
 ## 第一次运行
 
-1. [下载 Pages-Deploy-Windows.zip](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip)，完整解压。包内根目录就是 `redeploy-pages.cmd`，配套的 `scripts/redeploy-pages.ps1` 已包含。不要在压缩包预览窗口里运行，也不要只复制一个 `.cmd`。已有完整源码仓库的用户也可直接运行仓库根目录同名文件。
+1. [下载 Pages-Deploy-Windows.zip](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.1/Pages-Deploy-Windows.zip)，完整解压。包内根目录就是 `redeploy-pages.cmd`，配套的 `scripts/redeploy-pages.ps1` 已包含。不要在压缩包预览窗口里运行，也不要只复制一个 `.cmd`。已有完整源码仓库的用户也可直接运行仓库根目录同名文件。
 2. 为部署脚本准备 API Token。按 [新版 Token 创建教程](../README.md#kv-api-token) 进入账号策略，限定到目标账号。**初次部署需要 Cloudflare Pages → 编辑，以及 Workers KV 存储 → 编辑**，用于创建 KV；再次部署只需 Pages 编辑和 KV 读取（已有 KV 编辑权限也可）。英文对应 `Cloudflare Pages → Edit`、`Workers KV Storage → Edit / Read`。
 3. 双击脚本，选择 **1 或 2**，按提示填写项目名、Account ID 和部署 Token。已有本地配置时沿用原账号和 Token。
 4. 根据下述初次/再次流程补齐信息，核对目标并确认，随后自动执行并等待部署结果。
@@ -50,7 +50,7 @@ v1.1.0 下载包包含 `forkedg` 首次部署默认项目名及 GitHub 仓库链
 - **GitHub 仓库**：可直接粘贴 `https://github.com/your-name/forkedg`，脚本会自动识别用户名和仓库名；也可输入 `your-name/forkedg`。仓库内页面链接会提取前两段作为仓库地址；使用包含本 fork 代码和构建脚本的仓库。
 - **部署分支**：一般直接回车使用 `main`。
 - **后台 ADMIN 密码**：输入两次确认，以加密变量写入新项目。
-- **原 KV 命名空间 ID**：有旧数据时填写原 ID；没有则回车，脚本按新名称 `forkedg-项目名-production-KV` 查找，存在则复用，不存在才创建。再次部署始终保留已有 KV ID，不改旧命名空间名称。
+- **KV 命名空间 ID**：要保留旧数据时填写原 ID；若旧 KV 已被删除并新建了 KV，则填写新 ID（新 KV 不含旧数据）。留空时脚本按名称 `forkedg-项目名-production-KV` 查找，存在则复用，不存在才创建。再次部署始终保留仍存在的 KV ID，不自动替换失效绑定。
 
 脚本在创建 Pages 项目时直接提供名称为 `KV` 的原生绑定，无需再去控制台补绑，也无需把部署 Token 放进 Worker 的环境变量。新项目默认只开启生产分支部署，避免预览环境与生产配置混用。自定义域名可在首次成功后按 README 添加。
 
@@ -69,6 +69,16 @@ v1.1.0 下载包包含 `forkedg` 首次部署默认项目名及 GitHub 仓库链
 先把代码更新到 **Pages 原来关联的 GitHub 仓库及生产分支**。如果你关联的是自己的 fork，需要先将新代码同步到自己的仓库；脚本不会修改 GitHub 仓库，也不会上传电脑上的未提交代码。
 
 双击 `redeploy-pages.cmd`，选择 **2**，回车沿用原项目名，再检查目标并确认即可。账号、Token 和已备份的密钥无需重复填写；生产/预览的普通变量、原生 KV ID、构建设置、GitHub 来源会重新读取并恢复。仅通过 `KV_NAMESPACE_NAME` 访问存储时，脚本会查找原命名空间并固定其 ID；找不到或存在歧义时停止，不另建一份空 KV。
+
+### 原 KV 已删除并新建时
+
+如果 Workers & Pages 里的 Pages 项目仍绑定已删除的 KV，选项 1 会因同名项目已存在而停止；选项 2 会因旧命名空间 ID 不存在而停止。此时不要反复切换选项，也不要删除新建的 KV：
+
+1. 记录需要恢复的 Pages 自定义环境变量和自定义域名。首次部署流程会重新询问 GitHub 仓库、分支、ADMIN 密码和新 KV ID；自定义域名需要在新项目创建后重新关联。
+2. 在 Cloudflare **Workers & Pages** 中手动删除这个 Pages 项目。若自定义域名阻止删除，先解除项目的域名关联；不需要删除 DNS 记录。**只删除 Pages 项目，保留新 KV。**
+3. 重新运行脚本，选择 **1**，仍填写原项目名，并在 KV 提示处粘贴新命名空间 ID。完成创建后重新配置记录下来的环境变量和自定义域名。
+
+新 KV 是空存储；已删除 KV 中的数据只能从你自己的备份恢复，脚本不会迁移或恢复键值内容。
 
 如果你在 Cloudflare 控制台改过加密变量，脚本无法识别被隐藏的新值，**下次重建前必须刷新本地备份**。在仓库目录打开 PowerShell 执行：
 
@@ -97,7 +107,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\redeploy-pages
 
 这表示 Cloudflare 仍检测到项目的自定义域名关联，需要先解除关联才能删除项目。旧脚本漏了这一步，只备份域名并安排重建后恢复，因此会在这里停止；无需为此更换 KV ID 或重新创建命名空间。
 
-1. [下载包含修复的部署包](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.0/Pages-Deploy-Windows.zip) 并完整解压，在原电脑、原 Windows 用户下双击 `redeploy-pages.cmd`。
+1. [下载包含修复的部署包](https://github.com/Chengeeker/forkedg/releases/download/pages-deploy-v1.1.1/Pages-Deploy-Windows.zip) 并完整解压，在原电脑、原 Windows 用户下双击 `redeploy-pages.cmd`。
 2. 脚本读取本机已有的 `prepared` 恢复记录，自动继续：备份当前域名列表、解除关联、删除重建、恢复原域名。此时不再显示初次/再次选择菜单。
 3. 不要提前手动删除项目，也不要清空 `%LOCALAPPDATA%\forkedgetunnel\PagesRedeploy`；其中保存了恢复配置所需的加密数据。
 

@@ -45,6 +45,8 @@ function 生成接口错误([string]$方法, [string]$路径, [int]$状态码, $
         $操作 = if ($方法 -eq 'POST') { '创建 KV 命名空间' } else { '读取 KV 命名空间' }
         if ($状态码 -in @(401,403)) {
             $提示 = @('KV 接口拒绝了当前 Token；请检查目标账号的 KV 读取权限（创建时需编辑权限）。','这是授权失败，不能据此判断 KV ID 格式无效；不要删除原 KV。')
+        } elseif ($状态码 -eq 404 -and $路径 -match '/storage/kv/namespaces/[a-fA-F0-9]{32}$') {
+            $提示 = @('项目保存的 KV 命名空间 ID 已不存在或当前账号无法找到它。再次部署不会把失效绑定静默替换为新存储。', (KV缺失恢复说明))
         }
     }
     $错误 = [Exception]::new((@("$操作 失败（HTTP $状态码，错误码 $错误码）。") + $提示) -join [Environment]::NewLine)
@@ -176,6 +178,14 @@ function 查找KV名称($状态, [string]$名称) {
     return $null
 }
 
+function KV缺失恢复说明 {
+    return @(
+        '如果旧 KV 已删除且已创建新 KV，请先记录需要恢复的 Pages 环境变量和自定义域名。'
+        '然后在 Cloudflare Workers & Pages 中手动删除这个 Pages 项目，只删除 Pages 项目并保留新 KV；有自定义域名时先解除项目关联。'
+        '重新运行脚本选择 1，使用相同项目名并填写新 KV 命名空间 ID。新项目不会自动恢复旧环境变量或域名；已删除 KV 的数据无法由脚本恢复。'
+    ) -join [Environment]::NewLine
+}
+
 function 输入首次部署计划($状态) {
     Write-Host '粘贴 GitHub 仓库链接或 owner/repo；必须已在 Cloudflare 的 GitHub 授权中允许访问。'
     $仓库输入 = (读取部署输入 'GitHub 仓库链接或 owner/repo（例如 https://github.com/Chengeeker/forkedg）').Trim()
@@ -267,7 +277,7 @@ function 检查原KV($状态, $项目) {
                 if (-not $存储ID) {
                     if (-not $存储名称) { throw "$环境 未配置原 KV，不能保证保留数据，尚未删除项目。" }
                     $存储ID = 查找KV名称 $状态 $存储名称
-                    if (-not $存储ID) { throw "$环境 的原 KV 名称不存在，尚未删除项目。" }
+                    if (-not $存储ID) { throw "$环境 的原 KV 名称不存在，尚未删除项目。`n$(KV缺失恢复说明)" }
                     # Pin the resolved ID so a later rename cannot silently select empty storage.
                     $变量 | Add-Member -NotePropertyName KV_NAMESPACE_ID -NotePropertyValue ([pscustomobject]@{type='plain_text'; value=$存储ID}) -Force
                 }
@@ -339,7 +349,7 @@ function 执行重建($状态, $状态路径) {
     $接口 = "/accounts/$($状态.account)/pages/projects/$($状态.name)"
     $当前 = 获取现有项目 $状态
     if ($状态.phase -eq 'initializing') {
-        if ($当前) { throw '首次部署发现同名项目已存在，请保留它并使用再次部署；不会自动删除。' }
+        if ($当前) { throw "首次部署发现同名项目已存在，正常更新请使用再次部署；不会自动删除。若再次部署提示旧 KV 已不存在，请按下列步骤重新创建项目：`n$(KV缺失恢复说明)" }
         准备首次KV $状态 $状态路径
     }
     if ($状态.phase -eq 'prepared') {
@@ -451,7 +461,7 @@ function 启动重建程序 {
     Write-Host '正在读取 Pages 项目配置并检查访问权限……'
     $项目 = 获取现有项目 $状态
     if ($方式 -eq '1') {
-        if ($项目) { throw '同名项目已经存在，请重新运行选择 2（再次部署），或换一个新名称；原项目未改动。' }
+        if ($项目) { throw "同名项目已经存在，请重新运行选择 2（再次部署），或换一个新名称；原项目未改动。若旧 KV 已被删除且选项 2 提示命名空间不存在，请按下列步骤重新创建：`n$(KV缺失恢复说明)" }
         $状态.plan = 输入首次部署计划 $状态
         Write-Host "将创建 $名称，部署 $($状态.plan.source.config.owner)/$($状态.plan.source.config.repo_name) 的 $($状态.plan.production_branch) 分支。"
         Write-Host "KV：$(if ($状态.kvId) { $状态.kvId } else { $状态.kvTitle + '（存在则复用，否则创建）' })"

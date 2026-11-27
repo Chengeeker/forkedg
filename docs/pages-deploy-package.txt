@@ -16,11 +16,12 @@
 - Cloudflare Account ID（账号 ID，不是邮箱或 Zone ID）。
 - 部署 API Token：目标账号的 Cloudflare Pages 编辑权限；初次创建 KV 需 KV 编辑，再次部署需 KV 读取（KV 编辑也可）。
 - 初次部署还需 GitHub 仓库链接（脚本会识别并提取用户名/仓库名，也接受 owner/repo）、分支、ADMIN 密码；仓库必须已在 Cloudflare 完成 GitHub 授权。
+- 如果旧 KV 已删除并新建，初次部署时填写新 KV ID。若同名 Pages 项目还绑定着已删除的 KV，先记录要恢复的环境变量和自定义域名，在 Workers & Pages 手动删除 Pages 项目（只删项目，保留新 KV），然后重新运行并选择 1；创建后重新配置这些设置。
 - 再次部署可能需要填写 ADMIN、运行时 KV Token 等原加密变量值。不要把 Token 发给别人。
 
 Token 过期或需要替换：双击 refresh-pages-token.cmd。
 中途失败：原电脑、原 Windows 用户重新运行 redeploy-pages.cmd，自动继续恢复。
-备份位于 %LOCALAPPDATA%\forkedgetunnel\PagesRedeploy；不要手动清空，也不要提前删除原项目或 KV。
+备份位于 %LOCALAPPDATA%\forkedgetunnel\PagesRedeploy；不要手动清空，也不要在正常再次部署前提前删除原项目或 KV。
 
 再次部署期间服务会中断，旧部署历史、预览地址和部署挂钩不保留；域名恢复和证书生效可能需要等待。
 脚本不删除 KV 数据、不调用 DNS 记录修改接口。Access 等项目外策略不在自动恢复范围。
