@@ -1,0 +1,65 @@
+name: Split Workers
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/split-workers.yml'
+      - 'core/**'
+      - 'panel/**'
+      - 'shared/**'
+      - 'admin/index.html'
+      - 'login/index.html'
+      - 'noADMIN/index.html'
+      - 'noKV/index.html'
+      - 'cdn-cgi/trace'
+      - 'scripts/prepare-panel.cjs'
+      - 'tests/split-*.test.cjs'
+      - '_worker.js'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Compare the two services with the single-file Worker
+        run: node --test tests/worker-*.test.cjs tests/pages-kv.test.cjs tests/split-*.test.cjs
+      - name: Build independent Workers and the Pages core
+        run: |
+          node scripts/prepare-panel.cjs
+          npm install --no-save --no-package-lock --no-audit --no-fund esbuild@0.25.12
+          mkdir -p build/split/{core,panel,pages}
+          for service in core panel; do
+            node_modules/.bin/esbuild "$service/worker.mjs" --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --legal-comments=inline --outfile="build/split/$service/worker.mjs"
+            cp "$service/wrangler.toml" LICENSE "build/split/$service/"
+          done
+          cp -R panel/assets build/split/panel/
+          cp build/split/core/worker.mjs build/split/pages/_worker.js
+      - name: Check the files that will be delivered
+        env:
+          TEST_SPLIT_BUILD: '1'
+        run: node --test tests/split-*.test.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-core
+          path: build/split/core/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-panel
+          path: build/split/panel/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-pages-core
+          path: build/split/pages/
+          if-no-files-found: error
