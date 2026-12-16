@@ -30,10 +30,10 @@ function displayDesktopLinks(state) {
   }
   desktopLinks = state;
   if (phone) desktopLinkStatus('手机订阅已开启。在同一局域网用客户端扫码导入。关闭分享后，本机链接仍可用。');
-  else if (!base) desktopLinkStatus('本机端口 13337 不可用。可先导出文件，或释放端口后刷新地址。');
+  else if (!base) desktopLinkStatus('本机端口 13337 不可用。可先导出文件，或释放端口后点「刷新网卡」。');
   else desktopLinkStatus('本机链接仅供这台电脑使用。' + (state.interfaces.length
     ? '手机扫码前，请选中与手机同网的网卡并开启手机订阅。'
-    : '未检测到局域网地址，连接 Wi-Fi 或网线后请刷新地址。'));
+    : '未检测到局域网地址，连接 Wi-Fi 或网线后请点「刷新网卡」。'));
 }
 
 async function loadDesktopLinks(change = false) {
@@ -55,7 +55,7 @@ async function loadDesktopLinks(change = false) {
     if (!response.ok) throw new Error(state.error || '无法获取订阅地址。');
     displayDesktopLinks(state);
   } catch (error) {
-    desktopLinkStatus(error.message + ' 请刷新地址或重新登录。');
+    desktopLinkStatus(error.message + ' 请刷新网卡或重新登录。');
     toggle.disabled = !desktopLinks?.phone && !network.value;
     network.disabled = Boolean(desktopLinks?.phone);
   } finally {

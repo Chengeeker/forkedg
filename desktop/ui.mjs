@@ -39,11 +39,14 @@ function subscriptionRow([id, title, query, filename]) {
 }
 
 const subscriptionSection = `<div class="module-content">
-  <div class="desktop-share-options">
-    <select id="desktopNetwork" aria-label="手机所在的局域网" hidden></select>
-    <button type="button" id="desktopShareToggle" class="btn btn-primary" onclick="loadDesktopLinks(true)"
-      aria-pressed="false" disabled>开启手机订阅</button>
-    <button type="button" id="desktopLinkRefresh" class="btn btn-secondary" onclick="loadDesktopLinks()">刷新地址</button>
+  <div class="form-group desktop-network-group">
+    <label for="desktopNetwork">手机所在的局域网</label>
+    <div class="desktop-share-options">
+      <select id="desktopNetwork" hidden></select>
+      <button type="button" id="desktopShareToggle" class="btn btn-primary" onclick="loadDesktopLinks(true)"
+        aria-pressed="false" disabled>开启手机订阅</button>
+      <button type="button" id="desktopLinkRefresh" class="btn btn-secondary" onclick="loadDesktopLinks()">刷新网卡</button>
+    </div>
   </div>
   <p id="desktopLinkStatus" class="desktop-hint" role="status">正在读取本机订阅地址…</p>
   <p class="desktop-hint">首次用「复制订阅」添加到客户端。以后保存节点后，在客户端更新订阅。手机分享使用明文 HTTP，仅在可信局域网开启，勿公开链接或二维码。</p>
@@ -115,8 +118,13 @@ const styles = `<style>
   .header-buttons { flex-wrap:wrap; align-items:stretch }
   .desktop-hint { font-size:13px; line-height:1.65; margin:0 0 12px; color:var(--text-secondary,#536072) }
   .desktop-share-options, #desktopSubscriptions .btn-container { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
-  .desktop-share-options { margin:12px 0 8px }
-  .desktop-share-options select { flex:1; min-width:150px; max-width:100% }
+  #desktopSubscriptions .desktop-network-group { margin:16px 0 10px }
+  .desktop-share-options { min-width:0 }
+  .desktop-share-options select { flex:1; min-width:150px; max-width:100%; appearance:auto; text-overflow:ellipsis }
+  #desktopSubscriptions .subscription-link-wrapper input[data-sub-suffix] { font-size:14px }
+  #desktopQrTitle { text-align:center; color:var(--text-primary); font-size:16px; margin:8px 30px 0 }
+  #qrcodeContainer { margin:12px 0 }
+  #qrcodeContainer canvas, #qrcodeContainer img { box-shadow:0 0 0 24px white }
   #desktopSubscriptions [hidden] { display:none!important }
   #desktopSubscriptions input { min-width:0; text-overflow:ellipsis }
   #desktopSubscriptions .btn { white-space:nowrap }
@@ -180,6 +188,8 @@ export function renderDesktopPage(html, page, {host} = {}) {
   const end = html.indexOf('<!-- 模块1.5:', begin);
   if (begin < 0 || end < 0) throw new Error('桌面模板缺少订阅模块');
   html = html.slice(0,begin) + subscriptionSection + html.slice(end);
+  html = html.replace('<div id="qrcodeContainer"', '<h2 id="desktopQrTitle"></h2>$&')
+    .replace('function showQRCode(elementId) {', "$&\n document.getElementById('desktopQrTitle').textContent = elementId === 'LinkURL' ? '单个节点' : document.getElementById(elementId).title + ' · 手机扫码导入';");
   html = html.replace('function copySubscription(elementId)', () => desktopSubscription.toString() + '\nfunction copySubscription(elementId)');
   html = html.replace("showToast('📋 已复制到剪贴板', 'success');", "showToast(elementId === 'LinkURL' ? '节点已复制' : '订阅链接已复制，请粘贴到客户端的订阅地址栏。', 'success');");
   html = section(html, 'currentConfig.优选订阅生成 = { ...currentConfig.优选订阅生成, ...updates };',
