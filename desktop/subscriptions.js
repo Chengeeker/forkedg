@@ -1,8 +1,10 @@
 // GPL-2.0. Loaded only by the desktop adaptation of the original panel.
 'use strict';
 let desktopLinks;
+let desktopMode;
 let desktopLoading = false;
 let desktopSaving = false;
+let desktopCloudBusy = false;
 const desktopRevisions = new Map();
 
 function desktopLinkStatus(message) {
@@ -10,34 +12,70 @@ function desktopLinkStatus(message) {
 }
 
 function displayDesktopLinks(state) {
-  const phone = Boolean(state.phone);
-  const base = state.phone || state.local;
+  if (!desktopLinks || state.id !== desktopLinks.id) {
+    desktopMode = state.cloud?.base ? 'cloud' : state.phone ? 'lan' : 'local';
+    document.getElementById('desktopCloudSetup').open = !state.cloud?.base;
+  }
+  desktopLinks = state;
   const select = document.getElementById('desktopNetwork');
   const selected = state.address || select.value;
   select.replaceChildren(...state.interfaces.map(item => new Option(item.name + ' · ' + item.address, item.address)));
   if (state.interfaces.some(item => item.address === selected)) select.value = selected;
   select.hidden = !state.interfaces.length;
-  select.disabled = phone;
-  const toggle = document.getElementById('desktopShareToggle');
-  toggle.setAttribute('aria-pressed', String(phone));
-  toggle.textContent = phone ? '关闭手机订阅' : '开启手机订阅';
-  toggle.disabled = !phone && !state.interfaces.length;
-  for (const field of document.querySelectorAll('input[data-sub-suffix]')) {
-    field.value = base ? base + field.dataset.subSuffix : '';
-    const group = field.closest('.subscription-link-wrapper');
-    group.querySelector('[data-copy-url]').disabled = !base;
-    group.querySelector('[data-phone-qr]').hidden = !phone;
+  select.disabled = Boolean(state.phone);
+  desktopSelectMode(desktopMode);
+}
+
+function desktopSelectMode(mode) {
+  if (!desktopLinks || (mode === 'cloud' && !desktopLinks.cloud)) return;
+  desktopMode = mode;
+  const {cloud, phone, local, interfaces} = desktopLinks;
+  const remote = mode === 'cloud', lan = mode === 'lan';
+  const base = remote ? cloud?.base : lan ? phone : local;
+  for (const [name, id] of [['cloud','desktopModeCloud'], ['local','desktopModeLocal'], ['lan','desktopModeLan']]) {
+    const button = document.getElementById(id);
+    button.setAttribute('aria-pressed', String(mode === name));
+    button.disabled = (name === 'cloud' && !cloud) || desktopCloudBusy;
   }
-  desktopLinks = state;
-  if (phone) desktopLinkStatus('手机订阅已开启。在同一局域网用客户端扫码导入。关闭分享后，本机链接仍可用。');
-  else if (!base) desktopLinkStatus('本机端口 13337 不可用。可先导出文件，或释放端口后点「刷新网卡」。');
-  else desktopLinkStatus('本机链接仅供这台电脑使用。' + (state.interfaces.length
-    ? '手机扫码前，请选中与手机同网的网卡并开启手机订阅。'
-    : '未检测到局域网地址，连接 Wi-Fi 或网线后请点「刷新网卡」。'));
+  document.getElementById('desktopLanPanel').hidden = !lan;
+  document.getElementById('desktopCloudPanel').hidden = !remote;
+  document.getElementById('desktopCloudSync').hidden = !remote;
+  const toggle = document.getElementById('desktopShareToggle');
+  toggle.hidden = !lan && !phone;
+  toggle.setAttribute('aria-pressed', String(Boolean(phone)));
+  toggle.textContent = phone ? '关闭局域网共享' : '开启手机订阅';
+  toggle.disabled = desktopCloudBusy || (!phone && !interfaces.length);
+  const hideHome = remote && !cloud.home;
+  document.getElementById('homeBroadbandLinkGroup').hidden = hideHome;
+  for (const field of document.querySelectorAll('input[data-sub-suffix]')) {
+    const suffix = field.dataset.subSuffix;
+    const usable = Boolean(base) && !(hideHome && suffix === '&target=home');
+    field.value = usable ? base + suffix : '';
+    field.placeholder = remote ? '同步后可用' : lan ? '开启手机订阅后可用' : '本机地址暂不可用';
+    const group = field.closest('.subscription-link-wrapper');
+    group.querySelector('[data-copy-url]').disabled = !usable;
+    group.querySelector('[data-phone-qr]').hidden = !usable || mode === 'local';
+  }
+  if (remote) {
+    document.getElementById('desktopCloudHost').textContent = cloud.host;
+    document.getElementById('desktopCloudState').textContent = base
+      ? '上次同步 ' + new Date(cloud.syncedAt).toLocaleString() + (cloud.dirty ? ' · 本机有更新待同步' : '')
+      : '尚未同步';
+    if (!base) desktopLinkStatus('首次同步后，电脑关机时手机客户端也能通过域名更新订阅。');
+    else if (cloud.dirty) desktopLinkStatus('域名链接仍提供上次的配置。请先同步到云端，再在客户端更新订阅。');
+    else desktopLinkStatus('电脑关机后也能通过域名更新订阅。修改节点后请先保存，再手动同步到云端。');
+  } else if (lan) {
+    desktopLinkStatus(phone ? '局域网共享已开启。同网手机可用客户端扫码或复制链接导入。更新完成后可关闭共享。'
+      : interfaces.length ? '请选择与手机同网的网卡。共享使用明文 HTTP，请仅在可信局域网开启。'
+      : '未检测到局域网地址，连接 Wi-Fi 或网线后请点「刷新网卡」。');
+  } else {
+    desktopLinkStatus(base ? '本机链接仅供这台电脑使用。手机请选择「域名 HTTPS」或「局域网」。'
+      : '本机端口 13337 不可用。可先导出文件，或释放端口后重新打开面板。');
+  }
 }
 
 async function loadDesktopLinks(change = false) {
-  if (desktopLoading) return;
+  if (desktopLoading || desktopCloudBusy) return;
   desktopLoading = true;
   const toggle = document.getElementById('desktopShareToggle');
   const network = document.getElementById('desktopNetwork');
@@ -55,12 +93,71 @@ async function loadDesktopLinks(change = false) {
     if (!response.ok) throw new Error(state.error || '无法获取订阅地址。');
     displayDesktopLinks(state);
   } catch (error) {
+    if (!desktopLinks) document.getElementById('desktopLanPanel').hidden = false;
     desktopLinkStatus(error.message + ' 请刷新网卡或重新登录。');
     toggle.disabled = !desktopLinks?.phone && !network.value;
     network.disabled = Boolean(desktopLinks?.phone);
   } finally {
     refresh.disabled = false;
     desktopLoading = false;
+  }
+}
+
+async function desktopCloudRequest(action) {
+  const response = await fetch('/desktop/cloud-' + action, {
+    method:'POST', redirect:'error', cache:'no-store', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({id:desktopLinks.id}),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || '云端操作失败，请检查 Pages 设置。');
+  return result;
+}
+
+async function desktopCopyCloudKey() {
+  const button = document.getElementById('desktopCloudKey');
+  if (button.disabled || desktopCloudBusy || !desktopLinks?.cloud) return;
+  button.disabled = true;
+  try {
+    const {key} = await desktopCloudRequest('key');
+    if (!/^[a-f0-9]{64}$/.test(key) || !await copyTextToClipboard(key)) throw new Error();
+    showToast('SUB_KEY 已复制，请粘贴到 Pages 的机密变量中。', 'success');
+  } catch {
+    showToast('密钥复制失败，请检查剪贴板权限或重新登录。', 'error');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function desktopSyncCloud() {
+  if (desktopCloudBusy || !desktopLinks?.cloud || desktopMode !== 'cloud') return;
+  if (desktopLoading || desktopSaving || modifiedSections.size) {
+    showToast('请等待读取完成，并保存或取消所有改动后再同步。', 'warning');
+    return;
+  }
+  const cloud = desktopLinks.cloud;
+  if (!confirm('将本机已保存的订阅加密写入 ' + cloud.host + ' 的 Pages KV，替换上次的云端副本。\n\n'
+    + '配置包含节点凭据。持有订阅链接的人可以下载配置。确定同步吗？')) return;
+  desktopCloudBusy = true;
+  const button = document.getElementById('desktopCloudSync');
+  const failure = document.getElementById('desktopCloudError');
+  failure.textContent = '';
+  button.disabled = true;
+  button.textContent = '正在同步…';
+  desktopSelectMode('cloud');
+  try {
+    const result = await desktopCloudRequest('sync');
+    if (!result.cloud?.base || result.cloud.host !== cloud.host) throw new Error('请检查 Pages 设置。');
+    desktopLinks.cloud = result.cloud;
+    document.getElementById('desktopCloudSetup').open = false;
+    document.getElementById('desktopSavedNote').textContent = '已同步到云端。请在客户端更新订阅，若仍是旧配置请稍后重试。';
+    showToast('已同步到云端。各地区生效可能有延迟，若仍是旧配置请稍后刷新。', 'success');
+  } catch (error) {
+    failure.textContent = error.message || '同步未确认，请检查 Pages 设置。';
+  } finally {
+    desktopCloudBusy = false;
+    button.disabled = false;
+    button.textContent = '同步到云端';
+    desktopSelectMode('cloud');
   }
 }
 
@@ -72,8 +169,8 @@ function desktopShowSubscriptions() {
 
 // The address list and its selection mode must both be durable before reporting success.
 async function saveConfigToServer(section, updates, addresses) {
-  if (desktopSaving) {
-    showToast('正在保存上一项，请稍后再保存。','warning');
+  if (desktopSaving || desktopCloudBusy) {
+    showToast('请等待当前保存或同步操作完成。','warning');
     return;
   }
   desktopSaving = true;
@@ -93,9 +190,14 @@ async function saveConfigToServer(section, updates, addresses) {
     originalConfig = structuredClone(config);
     if (desktopRevisions.get(section) === revision) modifiedSections.delete(section);
     updateButtonStates();
+    if (desktopLinks?.cloud?.base) {
+      desktopLinks.cloud.dirty = true;
+      if (desktopMode === 'cloud') desktopSelectMode('cloud');
+    }
     const msg = sub ? '节点已保存' : '配置已保存';
-    const hint = modifiedSections.has(section) ? '仍有新改动待保存。' :
-      '使用链接的客户端点「更新订阅」即可，文件导入需重新导出。';
+    const hint = modifiedSections.has(section) ? '仍有新改动待保存。' : desktopLinks?.cloud?.base
+      ? '域名订阅需先「同步到云端」，本机和局域网订阅可直接在客户端更新。'
+      : '本机和局域网订阅可在客户端更新，文件导入需重新导出。';
     showToast(msg + '。' + hint, 'success');
     document.getElementById('desktopSavedNote').textContent = msg + '。' + hint;
     // Re-read the derived node without re-rendering unrelated sections and losing their edits.

@@ -10,7 +10,7 @@ const notice = text => {
 
 async function send(route, data) {
   const response = await fetch('/desktop/' + route, data ? {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data),
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data), cache:'no-store', redirect:'error',
   } : {});
   if (!response.ok) {
     const message = await response.json().catch(() => null);
@@ -19,6 +19,9 @@ async function send(route, data) {
   return response;
 }
 function chooseMode(next) {
+  const kv = next === 'import-kv';
+  const fromFile = next === 'import' || next === 'restore';
+  if (mode !== next && (kv || mode === 'import-kv')) fields.host.value = fields.uuid.value = '';
   mode = next;
   for (const button of document.querySelectorAll('[data-mode]')) {
     button.classList.toggle('selected', button.dataset.mode === next);
@@ -26,31 +29,37 @@ function chooseMode(next) {
   }
   byId('welcome').hidden = false;
   byId('detail').hidden = true;
-  byId('file').hidden = next === 'create';
-  byId('fileHelp').hidden = next === 'create';
+  byId('file').hidden = byId('fileHelp').hidden = !fromFile;
+  byId('kvImport').disabled = byId('kvImport').hidden = !kv;
+  byId('generateOption').hidden = kv;
   byId('fileTitle').textContent = next === 'import' ? '选择 config.json 或 KV 导出文件' : '选择 .fkg 加密备份';
   byId('fileHelp').textContent = next === 'import'
     ? '从可信文件读取域名和 UUID，保留现有配置。导入后请重新填写已脱敏的通知和用量凭据。'
     : '恢复为单独的配置，登录时使用备份内的原管理密码。';
-  byId('identity').hidden = next !== 'create';
-  fields.host.disabled = next !== 'create';
-  fields.source.disabled = next === 'create';
-  fields.source.required = !fields.source.disabled;
+  byId('identity').hidden = fields.host.disabled = fromFile;
+  fields.host.required = next === 'create';
+  fields.host.placeholder = kv ? '留空沿用旧域名，已更换时填写当前域名' : '例如，edge.example.com';
+  fields.source.disabled = !fromFile;
+  fields.source.required = fromFile;
   fields.source.accept = next === 'import' ? '.json' : '.fkg';
-  fields.source.value = fields.secret.value = '';
-  byId('pwdLabel').textContent = next === 'restore' ? '备份口令' : '本地管理密码';
-  byId('save').textContent = ({create:'创建并前往登录', import:'导入并前往登录', restore:'恢复并前往登录'})[next];
+  fields.source.value = fields.secret.value = fields.token.value = '';
+  byId('pwdLabel').textContent = kv ? '设置新的本地管理密码' : next === 'restore' ? '备份口令' : '本地管理密码';
+  byId('save').textContent = ({create:'创建并前往登录', 'import-kv':'读取 KV 并导入', import:'导入并前往登录', restore:'恢复并前往登录'})[next];
   byId('cancel').hidden = !state?.selected;
   updateIdentity();
   notice('');
 }
 function updateIdentity() {
-  fields.uuid.disabled = mode !== 'create' || fields.generate.checked;
-  fields.uuid.required = !fields.uuid.disabled;
+  const kv = mode === 'import-kv';
+  fields.uuid.disabled = !kv && (mode !== 'create' || fields.generate.checked);
+  fields.uuid.required = !kv && !fields.uuid.disabled;
+  fields.uuid.placeholder = kv ? '留空沿用旧 UUID，缺失时请补填' : '使用手机已有节点对应的 UUID';
   byId('provided').hidden = fields.uuid.disabled;
-  byId('next').textContent = fields.generate.checked
-    ? '创建后登录管理面板，在桌面管理中复制 UUID，设置为转发 Worker 的同名密钥。'
-    : '填写与云端完全一致的 UUID，避免已有节点失效。';
+  byId('next').textContent = kv
+    ? '域名和 UUID 默认从旧配置读取。请确认与现有 Pages 一致，导入成功后用下方新密码登录。'
+    : fields.generate.checked
+      ? '创建后登录管理面板，在桌面管理中复制 UUID，设置为 Pages 或 Worker 的同名密钥。'
+      : '填写与云端完全一致的 UUID，避免已有节点失效。';
 }
 function download(blob, filename) {
   const a = document.createElement('a');
@@ -119,6 +128,9 @@ bind(setup, async f => {
     input.host = f.host.value.trim();
     input.generate = f.generate.checked;
     input.uuid = input.generate ? '' : f.uuid.value.trim();
+  } else if (mode === 'import-kv') {
+    for (const key of ['accountId','namespaceId','token','host','uuid']) input[key] = f[key].value.trim();
+    f.token.value = '';
   } else {
     const source = f.source.files[0];
     if (source.size > 16 * 1024 * 1024) throw new Error('导入文件最大为 16 MB。');
@@ -129,8 +141,15 @@ bind(setup, async f => {
       input.bytes = new Uint8Array(await source.arrayBuffer()).toBase64();
     }
   }
-  await send(action,input);
-  location.replace('/login');
+  byId('welcome').inert = true;
+  byId('add').disabled = true;
+  try {
+    await send(action,input);
+    location.replace('/login');
+  } finally {
+    byId('welcome').inert = false;
+    byId('add').disabled = false;
+  }
 });
 bind(byId('backup'), async f => {
   const response = await send('backup',{id:state.selected, password:f.password.value});

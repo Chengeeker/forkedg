@@ -17,24 +17,33 @@
     <nav id="profiles"></nav>
     <button id="add" class="dashed">＋ 添加配置</button>
     <section class="tip"><div class="mark">✓</div><strong>电脑关机后也能连接</strong>
-      <p>手机导入后会保留已下载的配置。更新时打开电脑，登录面板并开启手机订阅即可。</p>
+      <p>手机可继续使用已下载的配置。同步到 Pages 后，电脑关机时也能用域名刷新上次同步的订阅。</p>
     </section>
   </aside>
   <article>
     <section id="welcome" hidden>
-      <h1>连接你的 Worker</h1>
-      <p>管理设置保存在这台电脑。云端只需要转发程序和相同的 UUID。</p>
+      <h1>连接你的 Pages 或 Worker</h1>
+      <p>管理设置保存在这台电脑。转发入口使用相同的 UUID，域名订阅可在登录后单独启用。</p>
       <div class="tabs">
-        <button data-mode="create" class="selected">新建配置</button><button data-mode="import">导入旧配置</button><button data-mode="restore">恢复备份</button>
+        <button data-mode="create" class="selected">新建配置</button><button data-mode="import-kv">从 KV 导入</button><button data-mode="import">从文件导入</button><button data-mode="restore">恢复备份</button>
       </div>
       <form id="setup" autocomplete="off">
         <label>配置名称<input name="name" required maxlength="80" placeholder="例如，个人站点"></label>
         <label id="file" hidden><span id="fileTitle"></span><input type="file" name="source"></label>
+        <fieldset id="kvImport" hidden disabled>
+          <p>用只读令牌从旧命名空间读取 config.json 和 ADD.txt，另存为新配置。不会改写云端，也不会导入日志、通知和用量凭据。</p>
+          <div class="kvIds">
+            <label>Cloudflare 账户 ID<input name="accountId" placeholder="32 位账户 ID" required autocapitalize="none" spellcheck="false"></label>
+            <label>旧 KV 命名空间 ID<input name="namespaceId" placeholder="32 位命名空间 ID" required autocapitalize="none" spellcheck="false"></label>
+          </div>
+          <label>只读 API 令牌<input name="token" type="password" required placeholder="仅用于本次导入，不保存" autocomplete="off" maxlength="1024"></label>
+          <p>仅需 Workers KV Storage Read 权限。请使用自己的账户和可信的旧配置，完成导入后可撤销令牌。</p>
+        </fieldset>
         <div id="identity">
-          <label>Worker 域名<input name="host" placeholder="例如，edge.example.com" required autocapitalize="none" spellcheck="false"></label>
-          <label class="check"><input name="generate" type="checkbox" checked>为新站点生成 UUID</label>
+          <label>Pages 或 Worker 域名<input name="host" placeholder="例如，edge.example.com" required autocapitalize="none" spellcheck="false"></label>
+          <label class="check" id="generateOption"><input name="generate" type="checkbox" checked>为新站点生成 UUID</label>
           <label id="provided" hidden>原站点 UUID<input name="uuid" placeholder="使用手机已有节点对应的 UUID" spellcheck="false" autocomplete="off"></label>
-          <p id="next">创建后登录本地面板，在桌面管理中复制 UUID，设置为转发 Worker 的同名密钥。</p>
+          <p id="next">创建后登录本地面板，在桌面管理中复制 UUID，设置为 Pages 或 Worker 的同名密钥。</p>
         </div>
         <p id="fileHelp" hidden></p>
         <label><span id="pwdLabel">本地管理密码</span><input type="password" name="secret" minlength="8" required placeholder="至少 8 个字符" autocomplete="new-password"></label>
@@ -56,7 +65,7 @@
         <p>首次使用请确认云端的 UUID 与本机一致。桌面应用不会自动改写云端密钥。</p>
         <p id="phoneSharing" hidden>手机订阅已开启。可在<a href="/admin">节点与订阅</a>中关闭，退出登录也会停止分享。</p>
         <h2>导出到手机</h2>
-        <p>在<a href="/admin">管理面板</a>中复制 Clash、sing-box 订阅链接，或开启手机订阅并在同一局域网扫码。也可在这里保存完整文件。请妥善保管链接和文件。</p>
+        <p>在<a href="/admin">节点与订阅</a>手动同步到 Pages 后，复制或扫码添加 Clash、sing-box 的 HTTPS 订阅。也可开启局域网分享，或在这里保存文件。请妥善保管链接和文件。</p>
         <form class="row" id="export">
           <select aria-label="客户端格式" name="format">
             <option value="mixed">节点列表 · TXT</option><option value="b64">Base64 · TXT</option>

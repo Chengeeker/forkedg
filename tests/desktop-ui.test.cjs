@@ -176,19 +176,114 @@ test('custom address saves reject failed writes and login pages while preserving
   assert.equal(messages.at(-1).type,'success');
 });
 
-test('phone mode switches the actual copied addresses and only offers QR codes for LAN links', () => {
-  const fields = {desktopNetwork:{replaceChildren(){}},desktopShareToggle:{setAttribute(){}},desktopLinkStatus:{}};
-  const qr = {}, copy = {}, group = {querySelector:name=>name==='[data-phone-qr]' ? qr : copy};
-  const inputs = ['','&clash','&sb'].map(subSuffix=>({dataset:{subSuffix},closest:()=>group}));
-  const ctx = vm.createContext({document:{getElementById:id=>fields[id],querySelectorAll:()=>inputs},Option:class {}});
-  vm.runInContext(desktopScript,ctx);
-  const local = 'http://127.0.0.1:13337/sub?token=local', phone = 'http://192.168.0.3:13337/sub?token=lan';
-  for (const active of [false,true,false]) {
-    ctx.displayDesktopLinks({local,phone:active ? phone : '',interfaces:[{name:'WiFi',address:'192.168.0.3'}]});
-    assert.deepEqual(inputs.map(item=>item.value),['','&clash','&sb'].map(s=>(active ? phone : local)+s));
-    assert.equal(qr.hidden,!active);
-    assert.equal(copy.disabled,false);
+async function linkPanel() {
+  const html = await render('admin');
+  const fields = {};
+  for (const [,id] of html.matchAll(/id="(desktop\w+|homeBroadbandLinkGroup)"/g)) {
+    fields[id] = {setAttribute(k,v){ this[k]=v; }, replaceChildren(){}};
   }
-  ctx.displayDesktopLinks({local:'',phone:'',interfaces:[]});
-  assert.ok(copy.disabled && qr.hidden && inputs.every(item=>!item.value));
+  const inputs = [...html.matchAll(/data-sub-suffix="([^"]*)"/g)].map(([,suffix])=>{
+    const buttons = {'[data-phone-qr]':{},'[data-copy-url]':{}};
+    return {dataset:{subSuffix:suffix.replace('&amp;','&')},buttons,
+      closest:()=>({querySelector:name=>buttons[name]})};
+  });
+  const messages = [], copied = [], confirmations = [], requests = [];
+  const ctx = vm.createContext({
+    document:{getElementById:id=>fields[id], querySelectorAll:()=>inputs}, Option:class {},
+    structuredClone, modifiedSections:new Set(), currentConfig:{优选订阅生成:{}}, originalConfig:{},
+    updateButtonStates(){}, showToast:(message,type)=>messages.push({message,type}),
+    confirm(message){ confirmations.push(message); return ctx.approve; },
+    copyTextToClipboard(value){ copied.push(value); return true; },
+    fetch(url,options){
+      requests.push({url, method:options.method, body:JSON.parse(options.body), redirect:options.redirect});
+      return ctx.answer;
+    },
+  });
+  vm.runInContext(desktopScript,ctx);
+  const state = {id:'test-profile', local:'http://127.0.0.1:13337/sub?token=local',phone:'',
+    interfaces:[{name:'WiFi',address:'192.168.0.3'}],cloud:{host:'node.example',base:null,home:false}};
+  return {fields,inputs,ctx,state,messages,copied,confirmations,requests};
+}
+
+test('choosing LAN never displays a loopback QR and sharing needs a separate explicit action', async () => {
+  const {ctx,state,fields,inputs,requests} = await linkPanel();
+  const local = 'http://127.0.0.1:13337/sub?token=local', phone = 'http://192.168.0.3:13337/sub?token=lan';
+  ctx.displayDesktopLinks(state);
+  assert.equal(fields.desktopModeLocal['aria-pressed'],'true');
+  assert.ok(inputs.every(input=>input.value.startsWith(local) && input.buttons['[data-phone-qr]'].hidden));
+  ctx.desktopSelectMode('lan');
+  assert.ok(inputs.every(input=>!input.value && input.buttons['[data-copy-url]'].disabled));
+  assert.equal(fields.desktopShareToggle.hidden,false);
+  assert.equal(requests.length,0);
+  fields.desktopNetwork.value = state.interfaces[0].address;
+  ctx.answer = Response.json({...state,phone});
+  await ctx.loadDesktopLinks(true);
+  assert.equal(requests.at(-1).body.address,state.interfaces[0].address);
+  assert.ok(inputs.every(input=>input.value.startsWith(phone) && !input.buttons['[data-phone-qr]'].hidden));
+  ctx.desktopSelectMode('local');
+  assert.equal(fields.desktopShareToggle.hidden,false); // can stop sharing from any mode
+  ctx.answer = Response.json(state);
+  await ctx.loadDesktopLinks(true);
+  assert.equal(requests.at(-1).body.address,'');
+  assert.ok(inputs.every(input=>input.value.startsWith(local) && input.buttons['[data-phone-qr]'].hidden));
+  ctx.displayDesktopLinks({...state,local:'',interfaces:[]});
+  assert.ok(inputs.every(input=>!input.value && input.buttons['[data-copy-url]'].disabled));
+});
+
+test('cloud setup copies a key only on demand and sync needs saved settings and confirmation', async () => {
+  const {ctx,state,fields,inputs,messages,copied,confirmations,requests} = await linkPanel();
+  ctx.displayDesktopLinks(state);
+  ctx.desktopSelectMode('cloud');
+  assert.equal(fields.desktopCloudSetup.open,true);
+  assert.equal(fields.desktopCloudHost.textContent,'node.example');
+  assert.match(fields.desktopCloudState.textContent,/尚未同步/);
+  assert.ok(inputs.every(input=>!input.value && input.buttons['[data-phone-qr]'].hidden));
+  assert.equal(requests.length,0);
+  const key = 'a'.repeat(64);
+  ctx.answer = Response.json({key});
+  await ctx.desktopCopyCloudKey();
+  assert.deepEqual(copied,[key]);
+  assert.deepEqual(requests,[{url:'/desktop/cloud-key',method:'POST',body:{id:state.id},redirect:'error'}]);
+  assert.ok(!JSON.stringify([fields,messages,state]).includes(key));
+  ctx.modifiedSections.add('sub');
+  await ctx.desktopSyncCloud();
+  assert.equal(confirmations.length,0);
+  assert.equal(messages.at(-1).type,'warning');
+  ctx.modifiedSections.clear();
+  await ctx.desktopSyncCloud();
+  assert.equal(requests.length,1);
+  assert.match(confirmations[0],/加密写入 node\.example.*Pages KV[\s\S]*节点凭据/);
+  ctx.approve = true;
+  const base = 'https://node.example/sub?token=' + 'b'.repeat(64);
+  const cloud = {...state.cloud,base,syncedAt:Date.now()};
+  ctx.answer = Response.json({cloud});
+  await Promise.all([ctx.desktopSyncCloud(),ctx.desktopSyncCloud()]);
+  assert.deepEqual(requests.slice(1),[{url:'/desktop/cloud-sync',method:'POST',body:{id:state.id},redirect:'error'}]);
+  assert.equal(fields.desktopCloudSetup.open,false);
+  assert.equal(fields.homeBroadbandLinkGroup.hidden,true);
+  assert.equal(inputs.at(-1).value,'');
+  assert.equal(inputs.at(-1).buttons['[data-phone-qr]'].hidden,true);
+  assert.deepEqual(inputs.slice(0,4).map(input=>input.value),['','&clash','&sb','&b64'].map(s=>base+s));
+  assert.ok(inputs.slice(0,4).every(input=>!input.buttons['[data-phone-qr]'].hidden && !input.buttons['[data-copy-url]'].disabled));
+});
+
+test('synced profiles default to HTTPS, keep their previous snapshot on failure and never push on save', async () => {
+  const {ctx,state,fields,inputs,requests} = await linkPanel();
+  const base = 'https://node.example/sub?token=' + 'b'.repeat(64);
+  ctx.displayDesktopLinks({...state,local:'',interfaces:[],cloud:{...state.cloud,base,syncedAt:Date.now(),home:true}});
+  assert.equal(fields.desktopModeCloud['aria-pressed'],'true');
+  assert.equal(fields.homeBroadbandLinkGroup.hidden,false);
+  assert.equal(inputs.at(-1).value,base+'&target=home');
+  ctx.answer = Response.json({success:true});
+  await ctx.saveConfigToServer('sub',{},'192.0.2.7');
+  assert.deepEqual(requests.map(item=>item.url),['/desktop/save-subscription']);
+  assert.match(fields.desktopCloudState.textContent,/待同步/);
+  assert.match(fields.desktopSavedNote.textContent,/同步到云端/);
+  ctx.approve = true;
+  ctx.answer = Response.json({error:'检查 SUB_KV'},{status:503});
+  await ctx.desktopSyncCloud();
+  assert.match(fields.desktopCloudError.textContent,/检查 SUB_KV/);
+  assert.match(fields.desktopCloudState.textContent,/待同步/);
+  assert.equal(inputs[1].value,base+'&clash');
+  assert.equal(fields.desktopCloudSync.disabled,false);
 });

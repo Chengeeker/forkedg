@@ -113,6 +113,8 @@ export function importLegacy(store, text, {name, admin, host, uuid}) {
   const mapped = Object.hasOwn(source, 'config.json');
   const kv = mapped ? source : {};
   checkKV(kv);
+  // A legacy import must never supply the publishing key for a new desktop installation.
+  delete kv['desktop.cloud.v1'];
   const config = mapped ? parse(kv['config.json'], 'config.json') : source;
   if (!isObject(config) || !Object.hasOwn(config, 'HOST') || !Object.hasOwn(config, 'UUID')) {
     throw new Error('仅支持包含 HOST 和 UUID 的旧版 config.json 或其 KV 字符串映射。');

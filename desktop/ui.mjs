@@ -40,18 +40,46 @@ function subscriptionRow([id, title, query, filename]) {
 
 const subscriptionSection = `<div class="module-content">
   <div class="form-group desktop-network-group">
+    <label id="desktopSourceLabel">订阅地址</label>
+    <div class="desktop-share-options">
+      <div class="desktop-sources" role="group" aria-labelledby="desktopSourceLabel">
+        <button type="button" id="desktopModeCloud" aria-pressed="false" disabled onclick="desktopSelectMode('cloud')">域名 HTTPS</button>
+        <button type="button" id="desktopModeLocal" aria-pressed="false" disabled onclick="desktopSelectMode('local')">本机</button>
+        <button type="button" id="desktopModeLan" aria-pressed="false" disabled onclick="desktopSelectMode('lan')">局域网</button>
+      </div>
+      <button type="button" id="desktopCloudSync" class="btn btn-primary" hidden onclick="desktopSyncCloud()">同步到云端</button>
+      <button type="button" id="desktopShareToggle" class="btn btn-primary" onclick="loadDesktopLinks(true)"
+        aria-pressed="false" hidden disabled>开启手机订阅</button>
+    </div>
+  </div>
+  <div id="desktopCloudPanel" hidden>
+    <div class="desktop-cloud-summary desktop-hint">
+      <strong id="desktopCloudHost"></strong>
+      <span id="desktopCloudState"></span>
+    </div>
+    <details id="desktopCloudSetup" class="desktop-hint">
+      <summary>首次配置 Cloudflare Pages</summary>
+      <ol>
+        <li>将上方域名绑定到自己的 Pages 项目。保持 <b>UUID</b> 与当前配置一致。</li>
+        <li>在生产环境添加机密变量 <b>SUB_KEY</b>，粘贴本机复制的密钥。请勿分享密钥。
+          <button type="button" id="desktopCloudKey" class="btn btn-secondary" onclick="desktopCopyCloudKey()">复制 SUB_KEY</button>
+        </li>
+        <li>绑定 KV 命名空间，变量名填 <b>SUB_KV</b>，再用新版 Pages ZIP 重新部署。</li>
+        <li>点击「同步到云端」，再复制对应客户端的链接或扫描二维码。</li>
+      </ol>
+    </details>
+    <p id="desktopCloudError" class="desktop-hint" role="alert"></p>
+  </div>
+  <div id="desktopLanPanel" class="form-group desktop-network-group" hidden>
     <label for="desktopNetwork">手机所在的局域网</label>
     <div class="desktop-share-options">
       <select id="desktopNetwork" hidden></select>
-      <button type="button" id="desktopShareToggle" class="btn btn-primary" onclick="loadDesktopLinks(true)"
-        aria-pressed="false" disabled>开启手机订阅</button>
       <button type="button" id="desktopLinkRefresh" class="btn btn-secondary" onclick="loadDesktopLinks()">刷新网卡</button>
     </div>
   </div>
-  <p id="desktopLinkStatus" class="desktop-hint" role="status">正在读取本机订阅地址…</p>
-  <p class="desktop-hint">首次用「复制订阅」添加到客户端。以后保存节点后，在客户端更新订阅。手机分享使用明文 HTTP，仅在可信局域网开启，勿公开链接或二维码。</p>
+  <p id="desktopLinkStatus" class="desktop-hint" role="status">正在读取订阅地址…</p>
   ${formats.map(subscriptionRow).join('\n')}
-  <p class="desktop-hint">复制 YAML、JSON、TXT 或导出文件只会保存当前内容，更新时需要重新导入。</p>
+  <p class="desktop-hint">请勿公开订阅链接、二维码或配置。复制 YAML、JSON、TXT 或导出文件使用本机保存的内容，修改后需重新导入。</p>
 </div></div>`;
 
 // These functions run in the sandboxed renderer. They do not require Node.js or IPC.
@@ -121,9 +149,26 @@ const styles = `<style>
   #desktopSubscriptions .desktop-network-group { margin:16px 0 10px }
   .desktop-share-options { min-width:0 }
   .desktop-share-options select { flex:1; min-width:150px; max-width:100%; appearance:auto; text-overflow:ellipsis }
+  #desktopSubscriptions .desktop-sources { display:flex; gap:3px; padding:4px; border-radius:12px; background:var(--input-bg); flex-wrap:wrap }
+  .desktop-sources button { border:none; background:none; cursor:pointer; font:inherit; font-size:14px; font-weight:600; white-space:nowrap; padding:8px 15px; border-radius:9px; color:var(--text-secondary) }
+  .desktop-sources button:hover:not(:disabled) { color:var(--text-primary) }
+  .desktop-sources button[aria-pressed="true"] { background:var(--bg-primary); color:var(--text-primary); box-shadow:0 1px 4px #0002, inset 0 -2px #f6821f }
+  .desktop-sources button:disabled { opacity:.65; cursor:default }
+  #desktopCloudPanel { text-align:left; overflow-wrap:anywhere }
+  .desktop-cloud-summary { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline }
+  .desktop-cloud-summary strong { font-size:15px; color:var(--text-primary) }
+  #desktopCloudSetup summary { cursor:pointer; color:var(--text-primary); font-weight:600; width:fit-content }
+  #desktopCloudSetup ol { padding-left:22px; margin:8px 0 }
+  #desktopCloudSetup li { padding:2px 0 }
+  #desktopCloudKey { font-size:13px; padding:6px 12px; margin:2px 0 }
+  #desktopCloudError { color:#b42318 }
+  html.dark-mode #desktopCloudError { color:#fda29b }
+  #desktopCloudError:empty { display:none }
   #desktopSubscriptions .subscription-link-wrapper input[data-sub-suffix] { font-size:14px }
+  #qrcodeModal .modal, html.dark-mode #qrcodeModal .modal, #qrcodeContainer { background:var(--input-bg) }
+  #qrcodeModal .modal { max-width:min(430px,calc(100vw - 24px)) }
   #desktopQrTitle { text-align:center; color:var(--text-primary); font-size:16px; margin:8px 30px 0 }
-  #qrcodeContainer { margin:12px 0 }
+  #qrcodeContainer { min-height:0; padding:24px; margin:12px 0 }
   #qrcodeContainer canvas, #qrcodeContainer img { box-shadow:0 0 0 24px white }
   #desktopSubscriptions [hidden] { display:none!important }
   #desktopSubscriptions input { min-width:0; text-overflow:ellipsis }
@@ -137,6 +182,7 @@ const styles = `<style>
   @media (max-width:768px) {
     .header-buttons .btn-mode-toggle { grid-column:auto }
     #desktopSubscriptions .btn-container .btn { min-width:85px }
+    .desktop-sources button { padding:8px 10px }
   }
 </style>`;
 const manage = `<a class="btn btn-secondary desktop-manage" href="/desktop">
@@ -178,7 +224,7 @@ export function renderDesktopPage(html, page, {host} = {}) {
     .replace('安卓直接导入 Windows 配置好的订阅链接。', '安卓可导入桌面版导出的订阅文件。')
     .replace('安卓导入订阅链接即可。', '安卓可导入订阅文件。');
 
-  // Resolve client-facing URLs from the local listener, never from the virtual desktop origin.
+  // The desktop service supplies both listener addresses and verified cloud links.
   html = section(html, 'const token = currentConfig.优选订阅生成?.TOKEN;', 'syncHomeBroadbandOption();',
     "document.getElementById('LinkURL').value = currentConfig.LINK;\nloadDesktopLinks();\n");
   html = html.replace(/(<!-- 模块1: 订阅链接 -->\s*)<div class="module">/, '$1<div class="module" id="desktopSubscriptions">')
@@ -189,7 +235,7 @@ export function renderDesktopPage(html, page, {host} = {}) {
   if (begin < 0 || end < 0) throw new Error('桌面模板缺少订阅模块');
   html = html.slice(0,begin) + subscriptionSection + html.slice(end);
   html = html.replace('<div id="qrcodeContainer"', '<h2 id="desktopQrTitle"></h2>$&')
-    .replace('function showQRCode(elementId) {', "$&\n document.getElementById('desktopQrTitle').textContent = elementId === 'LinkURL' ? '单个节点' : document.getElementById(elementId).title + ' · 手机扫码导入';");
+    .replace('function showQRCode(elementId) {', "$&\n document.getElementById('desktopQrTitle').textContent = elementId === 'LinkURL' ? '单个节点' : document.getElementById(elementId).title + (desktopMode === 'cloud' ? ' · 域名 HTTPS' : ' · 局域网');");
   html = html.replace('function copySubscription(elementId)', () => desktopSubscription.toString() + '\nfunction copySubscription(elementId)');
   html = html.replace("showToast('📋 已复制到剪贴板', 'success');", "showToast(elementId === 'LinkURL' ? '节点已复制' : '订阅链接已复制，请粘贴到客户端的订阅地址栏。', 'success');");
   html = section(html, 'currentConfig.优选订阅生成 = { ...currentConfig.优选订阅生成, ...updates };',

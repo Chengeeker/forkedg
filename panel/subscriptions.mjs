@@ -198,6 +198,8 @@ async function 处理订阅请求(传入请求, 环境绑定, 执行上下文, {
 					return `${协议类型}://00000000-0000-4000-8000-000000000000@${节点地址}:${节点端口}?security=tls&type=${传输协议 + ECHLINK参数}&${域名字段名}=example.com&fp=${运行配置.Fingerprint}&sni=example.com&${路径字段名}=${encodeURIComponent(传输路径参数值) + TLS分片参数}&encryption=none&alpn=${encodeURIComponent(运行配置.ALPN)}#${encodeURIComponent(节点备注)}`;
 				}
 			}).filter(item => item !== null).join('\n');
+			// Reuse this one masked address selection for both local file conversions.
+			if (typeof 环境绑定.保留转换输入 === 'function') 环境绑定.保留转换输入(订阅内容);
 		} else { // 订阅转换
 			const 订阅转换URL = `${运行配置.订阅转换配置.SUBAPI}/sub?target=${订阅类型}&url=${encodeURIComponent(请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?target=mixed&token=' + 今日订阅转换后端专属TOKEN + '&cnIspCode=' + 识别运营商(传入请求) + (请求地址对象.searchParams.has('sub') && 请求地址对象.searchParams.get('sub') != '' ? `&sub=${请求地址对象.searchParams.get('sub')}` : ''))}&config=${encodeURIComponent(运行配置.订阅转换配置.SUBCONFIG)}&emoji=${运行配置.订阅转换配置.SUBEMOJI}&list=${运行配置.订阅转换配置.SUBLIST}&scv=${运行配置.跳过证书验证}&xudp=${运行配置.订阅转换配置.XUDP}&udp=${运行配置.订阅转换配置.UDP}&tls13=${运行配置.订阅转换配置.TLS13}&append_type=${运行配置.订阅转换配置.APPEND_TYPE}&sort=${运行配置.订阅转换配置.SORT}&expand=${运行配置.订阅转换配置.EXPAND}`;
 			try {

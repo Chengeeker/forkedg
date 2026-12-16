@@ -6,6 +6,8 @@ import panel from '../panel/worker.mjs';
 import {解析请求地址, 计算双重摘要} from '../shared/runtime.mjs';
 import {renderDesktopPage, vendorFiles} from './ui.mjs';
 import {exportBackup, restoreBackup, importLegacy} from './backup.mjs';
+import {readLegacyKV} from './legacy-kv.mjs';
+import {cloudStatus, copyCloudKey, syncCloud} from './cloud-sync.mjs';
 
 export const origin = 'https://desktop.forkedg.invalid';
 const file = rel => readFile(new URL(rel, import.meta.url));
@@ -44,6 +46,7 @@ export function createDesktopService({store, converter, launchCFData, subscripti
     generation++;
     if (!previous) return;
     clearTimeout(previous.timer);
+    previous.sync?.abort();
     for (const listener of [previous.local, previous.phone]) {
       if (listener) context.waitUntil(listener.close());
     }
@@ -109,7 +112,9 @@ export function createDesktopService({store, converter, launchCFData, subscripti
         } catch { return error('无法开启手机订阅，请检查所选网络和端口 13337。',503); }
       }
       if (owner !== session || !active(current)) return blocked();
-      return json({id:current.id, interfaces, address:owner.address || '',
+      const cloud = await cloudStatus(current, store.kv(current.id));
+      if (owner !== session || !active(current)) return blocked();
+      return json({id:current.id, interfaces, address:owner.address || '', cloud,
         local:owner.local?.base || '', phone:owner.phone?.base || ''});
     } finally { owner.changing = false; }
   }
@@ -138,9 +143,13 @@ export function createDesktopService({store, converter, launchCFData, subscripti
         lock();
         return json({ok:true});
       }
-      if (route === 'create' || route === 'import') {
+      if (route === 'create' || route === 'import' || route === 'import-kv') {
         const input = {name:data.name, host:data.host, uuid:data.uuid, admin:requirePassword(data.admin)};
-        if (route === 'import') importLegacy(store, data.text, input);
+        if (route === 'import-kv') {
+          const {text} = await readLegacyKV(data);
+          if (captured !== generation) return blocked();
+          importLegacy(store, text, input);
+        } else if (route === 'import') importLegacy(store, data.text, input);
         else {
           if (!data.uuid?.trim() && !data.generate) return error('已有站点请填写原 UUID。');
           store.create(input);
@@ -168,6 +177,22 @@ export function createDesktopService({store, converter, launchCFData, subscripti
       }
       if (data.id !== current.id) return error('配置已切换，请重新打开当前页面。', 409);
       if (route === 'subscriptions') return links(current, data);
+      if (route === 'cloud-key') return json({key:copyCloudKey(store.kv(current.id))});
+      if (route === 'cloud-sync') {
+        const owner = session;
+        if (owner.sync) return error('正在同步，请稍候。', 409);
+        owner.sync = new AbortController();
+        try {
+          const isCurrent = () => owner === session && active(current);
+          const token = await 计算双重摘要(current.host + current.uuid);
+          const snapshot = {};
+          const generate = query => dispatch(new Request(origin + '/sub?token=' + token + '&' + query), undefined, snapshot);
+          const cloud = await syncCloud(current, store.kv(current.id), generate, isCurrent, owner.sync.signal);
+          return isCurrent() ? json({cloud}) : blocked();
+        } finally {
+          delete owner.sync;
+        }
+      }
       if (route === 'backup') {
         const archive = await exportBackup(store, current.id, data.password);
         return new Response(archive, {headers:{'Content-Type':'application/octet-stream','Cache-Control':'no-store'}});
@@ -186,7 +211,7 @@ export function createDesktopService({store, converter, launchCFData, subscripti
     return notFound();
   }
 
-  async function dispatch(req, addresses) {
+  async function dispatch(req, addresses, snapshot) {
     const url = 解析请求地址(req);
     if (url.origin !== origin || (req.headers.has('Origin') && req.headers.get('Origin') !== origin)) {
       return error('拒绝跨来源请求。', 403);
@@ -210,8 +235,11 @@ export function createDesktopService({store, converter, launchCFData, subscripti
       ADMIN:current.admin, UUID:current.uuid, KEY:current.key,
       KV:store.kv(current.id), 仅本地资源:true,
       ASSETS:{fetch:request => pageResource(request,current)},
+      保留转换输入:snapshot && (text => { snapshot.mixed = btoa(text); }),
       本地订阅转换: async requestURL => convertLocal(converter, requestURL, callback => {
         if (callback.origin !== 'https://' + current.host) throw new Error('无效的本地回源。');
+        // Both converters must use the same saved list, even in random-address mode.
+        if (snapshot?.mixed) return new Response(snapshot.mixed);
         return invoke(callback, {headers:{'User-Agent':'subconverter'}});
       }),
     };

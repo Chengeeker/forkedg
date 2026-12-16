@@ -137,7 +137,8 @@ async function settings(page, save) {
 
 async function subscriptionLinks(page) {
   step('verify client subscription URLs with phone sharing off');
-  await page.locator('#desktopShareToggle[aria-pressed="false"]').waitFor();
+  await page.locator('#desktopShareToggle[aria-pressed="false"]').waitFor({state:'attached'});
+  await page.locator('#desktopModeLocal[aria-pressed="true"]').waitFor();
   const links = {};
   for (const [id, format] of [['base64Link', 'b64'], ['clashLink', 'clash'], ['singboxLink', 'sb']]) {
     const field = page.locator('input#' + id + '[readonly]');
@@ -256,6 +257,14 @@ async function smoke(dir) {
     await page.locator('#save').click();
     await login(page, true);
     links = await subscriptionLinks(page);
+    step('check cloud setup before any key is copied or data published');
+    await page.locator('#desktopModeCloud').click();
+    await page.locator('#desktopCloudKey').waitFor();
+    check((await page.locator('#desktopCloudHost').textContent()) === host);
+    check((await page.locator('#clashLink').inputValue()) === '');
+    check(!await page.locator('button[onclick="showQRCode(\'clashLink\')"]').isVisible());
+    await page.locator('#desktopModeLocal').click();
+    check((await page.locator('#clashLink').inputValue()) === links.clash);
     await capture(page, '03-panel');
     await checkQR(page);
     step('save a deterministic, offline subscription fixture');

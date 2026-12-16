@@ -28,6 +28,7 @@ $files = @(
     'desktop/backup.mjs','desktop/main.mjs','desktop/home.css','desktop/home.html','desktop/home.js','desktop/ui.mjs',
     'desktop/platform.mjs','desktop/service.mjs','desktop/storage.mjs','desktop/subscription-server.mjs','desktop/subscriptions.js',
     'desktop/converter/index.mjs','desktop/converter/rules.mjs',
+    'shared/cloud-subscription.mjs','desktop/cloud-sync.mjs','desktop/legacy-kv.mjs',
     'desktop/converter/README.md'
 )
 foreach ($f in $files) {

@@ -39,7 +39,7 @@ jobs:
           npm install --prefix desktop --no-fund --no-audit
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node desktop/ui/prepare.cjs
-      - name: Build and test the forwarding-only Worker
+      - name: Build and test the forwarding entry with optional subscription snapshots
         run: |
           New-Item -ItemType Directory -Path build/forward,build/pages-core | Out-Null
           & ./desktop/node_modules/.bin/esbuild.cmd core/standalone.mjs --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --legal-comments=inline --outfile=build/forward/standalone.mjs
@@ -51,12 +51,13 @@ jobs:
             throw 'Unexpected management code in cloud artifact'
           }
           $env:STANDALONE_FILE = (Resolve-Path build/forward/standalone.mjs).Path
-          node --test tests/desktop-offline.test.cjs
+          node --test tests/desktop-offline.test.cjs tests/desktop-cloud-pages.test.cjs
       - name: Verify the Windows converter and real local conversion
         run: |
           ./desktop/converter/prepare.ps1 -Destination ./desktop/converter/bin
           $env:SUBCONVERTER_DIR = (Resolve-Path ./desktop/converter/bin).Path
-          node --test tests/desktop-converter.test.cjs
+          $env:STANDALONE_FILE = (Resolve-Path build/forward/standalone.mjs).Path
+          node --test tests/desktop-converter.test.cjs tests/desktop-cloud-sync.test.cjs
       - name: Prepare CFData and the portable Windows x64 application
         run: |
           ./local-cfdata/build.ps1

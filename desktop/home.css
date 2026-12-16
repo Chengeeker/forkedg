@@ -18,6 +18,8 @@ nav button.active,nav button:hover{background:var(--tint);color:var(--accent)}na
 .dashed{border-style:dashed;color:var(--muted);background:transparent}.tip{border-top:1px solid var(--line);margin-top:28px;padding-top:23px;font-size:14px}.tip p{font-size:13px;margin-bottom:0}.mark{display:inline-grid;place-items:center;border-radius:50%;width:19px;height:19px;margin-right:8px;background:#daf4e7;color:#126440}
 .tabs{display:flex;border-bottom:1px solid var(--line);margin:19px 0 24px;gap:18px}.tabs button{border:none;background:none;padding:10px 0;color:var(--muted);border-radius:0;border-bottom:3px solid transparent}
 .tabs button.selected{color:var(--accent);border-color:currentColor}label{display:block;font-size:14px;font-weight:600;margin-bottom:17px}
+.tabs{flex-wrap:wrap;row-gap:0}#kvImport{border:0;min-width:0;padding:0;margin:0}#kvImport p{font-size:13px;margin:0 0 16px}
+.kvIds{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0 14px}
 input:not([type=checkbox]),select{display:block;width:100%;min-width:0;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:11px 13px;font-weight:400;line-height:1.5}
 label input{margin-top:6px}.check{display:flex;gap:8px;align-items:center;margin-bottom:6px}.check input{margin:0;width:17px;height:17px;accent-color:var(--accent)}
 #next,#fileHelp{font-size:13px}.actions{margin:25px 0 2px}.row>*:first-child{flex:1;min-width:0}.row button{white-space:nowrap}
