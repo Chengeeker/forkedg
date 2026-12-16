@@ -3,10 +3,17 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows') { throw 'Use the Windows desktop workflow.' }
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location -LiteralPath $root
+$runtime = Join-Path $PSScriptRoot 'node_modules/electron/dist'
+# Electron 42+ fetches the platform binary on first run. Packaging copies it before any app launch.
+if (-not (Test-Path -LiteralPath (Join-Path $runtime 'electron.exe'))) {
+    & (Join-Path $PSScriptRoot 'node_modules/.bin/install-electron.cmd') --no
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $runtime 'electron.exe'))) {
+        throw 'Electron runtime installation failed.'
+    }
+}
 $dist = Join-Path $root 'build/windows/forkedg'
 if (Test-Path -LiteralPath $dist) { throw 'Use an empty output directory' }
 $null = New-Item -ItemType Directory -Path $dist
-$runtime = Join-Path $PSScriptRoot 'node_modules/electron/dist'
 Get-ChildItem -LiteralPath $runtime | Where-Object Name -ne 'resources' | Copy-Item -Destination $dist -Recurse
 Rename-Item -LiteralPath (Join-Path $dist 'electron.exe') -NewName 'forkedg.exe'
 $app = Join-Path $dist 'resources/app'
