@@ -72,14 +72,20 @@ function 输出调试信息(...args) {
 	if (调试日志打印) console.log(...args);
 }
 
+// Workers supports MD5 in Web Crypto. The desktop adapter supplies the Node equivalent.
+export let 旧版摘要 = data => crypto.subtle.digest('MD5', data);
+export function 注册桌面摘要(digest) {
+	旧版摘要 = digest;
+}
+
 async function 计算双重摘要(文本) {
 	const 编码器 = new TextEncoder();
 
-	const 第一次哈希 = await crypto.subtle.digest('MD5', 编码器.encode(文本));
+	const 第一次哈希 = await 旧版摘要(编码器.encode(文本));
 	const 第一次哈希数组 = Array.from(new Uint8Array(第一次哈希));
 	const 第一次十六进制 = 第一次哈希数组.map(字节 => 字节.toString(16).padStart(2, '0')).join('');
 
-	const 第二次哈希 = await crypto.subtle.digest('MD5', 编码器.encode(第一次十六进制.slice(7, 27)));
+	const 第二次哈希 = await 旧版摘要(编码器.encode(第一次十六进制.slice(7, 27)));
 	const 第二次哈希数组 = Array.from(new Uint8Array(第二次哈希));
 	const 第二次十六进制 = 第二次哈希数组.map(字节 => 字节.toString(16).padStart(2, '0')).join('');
 

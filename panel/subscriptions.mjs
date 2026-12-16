@@ -201,12 +201,17 @@ async function 处理订阅请求(传入请求, 环境绑定, 执行上下文, {
 		} else { // 订阅转换
 			const 订阅转换URL = `${运行配置.订阅转换配置.SUBAPI}/sub?target=${订阅类型}&url=${encodeURIComponent(请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?target=mixed&token=' + 今日订阅转换后端专属TOKEN + '&cnIspCode=' + 识别运营商(传入请求) + (请求地址对象.searchParams.has('sub') && 请求地址对象.searchParams.get('sub') != '' ? `&sub=${请求地址对象.searchParams.get('sub')}` : ''))}&config=${encodeURIComponent(运行配置.订阅转换配置.SUBCONFIG)}&emoji=${运行配置.订阅转换配置.SUBEMOJI}&list=${运行配置.订阅转换配置.SUBLIST}&scv=${运行配置.跳过证书验证}&xudp=${运行配置.订阅转换配置.XUDP}&udp=${运行配置.订阅转换配置.UDP}&tls13=${运行配置.订阅转换配置.TLS13}&append_type=${运行配置.订阅转换配置.APPEND_TYPE}&sort=${运行配置.订阅转换配置.SORT}&expand=${运行配置.订阅转换配置.EXPAND}`;
 			try {
-				const 接收响应 = await fetch(订阅转换URL, { headers: { 'User-Agent': 'Subconverter for ' + 订阅类型 + ' edge' + 'tunnel (https://github.com/' + 上游作者 + '/edge' + 'tunnel) Uid/0x' + 本机标识头 + ' Version/' + 数字版本号 } });
+				const 接收响应 = typeof 环境绑定.本地订阅转换 === 'function'
+					? await 环境绑定.本地订阅转换(订阅转换URL)
+					: await fetch(订阅转换URL, { headers: { 'User-Agent': 'Subconverter for ' + 订阅类型 + ' edge' + 'tunnel (https://github.com/' + 上游作者 + '/edge' + 'tunnel) Uid/0x' + 本机标识头 + ' Version/' + 数字版本号 } });
 				if (接收响应.ok) {
 					订阅内容 = await 接收响应.text();
 					if (请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')) 订阅内容 = 修补策略客户端订阅(订阅内容, 请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?token=' + 订阅TOKEN + '&surge', 运行配置);
+				} else if (typeof 环境绑定.本地订阅转换 === 'function') {
+					return new Response('本地订阅转换失败，请检查转换器、规则和节点。', { status: 502 });
 				} else return new Response('订阅转换后端异常：' + 接收响应.statusText, { status: 接收响应.status });
 			} catch (异常对象) {
+				if (typeof 环境绑定.本地订阅转换 === 'function') return new Response('本地订阅转换不可用。', { status: 502 });
 				return new Response('订阅转换后端异常：' + 异常对象.message, { status: 403 });
 			}
 		}

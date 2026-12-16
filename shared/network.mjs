@@ -10,7 +10,7 @@
  * See the LICENSE file in the repository for the complete license text.
  */
 import {
-	输出调试信息
+	输出调试信息, 旧版摘要
 } from './runtime.mjs';
 
 function 有效数据长度(data) {
@@ -1113,7 +1113,7 @@ async function 建立中继出口连接(中转服务参数, 目的主机, 目的
 			if (!realmBytes || !nonce?.byteLength) throw new Error('TURN authentication challenge is missing realm or nonce');
 
 			const realm = 通用文本解码器.decode(realmBytes);
-			integrityKey = new Uint8Array(await crypto.subtle.digest('MD5', 通用文本编码器.encode(`${中转服务参数.username}:${realm}:${中转服务参数.password}`)));
+			integrityKey = new Uint8Array(await 旧版摘要(通用文本编码器.encode(`${中转服务参数.username}:${realm}:${中转服务参数.password}`)));
 			authAttributes = [
 				构造中继消息属性(中继消息属性表.USERNAME, 通用文本编码器.encode(中转服务参数.username)),
 				构造中继消息属性(中继消息属性表.REALM, 通用文本编码器.encode(realm)),

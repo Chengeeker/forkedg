@@ -1,0 +1,172 @@
+// GPL-2.0. Desktop-only adaptations of the bundled admin and login templates.
+export const vendorFiles = Object.freeze([
+  'qrcode.min.js', 'leaflet.js', 'leaflet.css', 'images/layers.png', 'images/layers-2x.png',
+  'images/marker-icon.png', 'images/marker-icon-2x.png', 'images/marker-shadow.png',
+]);
+
+// Fail early if an upstream page changes rather than displaying unusable subscription URLs.
+function section(html, from, until, content = '') {
+  const start = html.indexOf(from);
+  const end = html.indexOf(until, start + from.length);
+  if (start < 0 || end < 0) throw new Error('桌面模板缺少标记 ' + from);
+  return html.slice(0, start) + content + html.slice(end);
+}
+
+const formats = {
+  subLink: ['节点列表 · TXT', 'target=mixed', 'nodes.txt'],
+  base64Link: ['Base64 · TXT', 'b64', 'base64.txt'],
+  clashLink: ['Clash · YAML', 'clash', 'clash.yaml'],
+  homeBroadbandLink: ['Clash 家宽 · YAML', 'target=home', 'home.yaml'],
+  singboxLink: ['SingBox · JSON', 'sb', 'singbox.json'],
+};
+
+// These functions run in the sandboxed renderer. They do not require Node.js or IPC.
+async function desktopSubscription(button, query, filename) {
+  const token = currentConfig.优选订阅生成?.TOKEN;
+  if (!token) return showToast('请等待配置加载完成', 'warning');
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = '正在生成…';
+  try {
+    const result = await fetch('/sub?token=' + encodeURIComponent(token) + '&' + query,
+      {cache: 'no-store', redirect: 'error', credentials: 'same-origin'});
+    if (!result.ok) throw new Error('生成订阅失败（HTTP ' + result.status + '）');
+    if (result.headers.get('content-type')?.includes('text/html')) throw new Error('请重新登录后再试');
+    const text = await result.text();
+    if (!text.trim()) throw new Error('订阅内容为空，请检查节点设置');
+    if (!filename) {
+      if (!await copyTextToClipboard(text)) throw new Error('复制失败，请改用导出文件');
+      showToast('已复制订阅内容', 'success');
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([text], {type: 'application/octet-stream'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'forkedg-' + filename;
+    document.body.appendChild(link);
+    try { link.click(); }
+    finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    }
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+// Treat network probes as data only. When CORS is unavailable the existing fallback runs.
+function createJsonpRequest(url, callbackParam, timeoutMs = NETWORK_API_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const target = new URL(url);
+  target.searchParams.set(callbackParam, 'desktopProbe');
+  const promise = fetch(target, {credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal})
+    .then(async response => {
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const text = (await response.text()).trim();
+      const match = /^desktopProbe\s*\(([\s\S]*)\)\s*;?$/.exec(text);
+      return JSON.parse(match ? match[1] : text);
+    }).finally(() => clearTimeout(timer));
+  return {promise, cancel: () => controller.abort()};
+}
+
+const styles = `<style>
+  a.desktop-manage { text-decoration:none; display:inline-flex; align-items:center; justify-content:center; gap:7px }
+  a.desktop-manage:focus-visible { outline:2px solid #db7417; outline-offset:3px }
+  .desktop-login { display:flex; justify-content:center; margin-top:18px }
+  .desktop-login a { font-size:14px; font-weight:600; color:#ab5200; padding:9px 18px; border:1px solid #f5bc86; border-radius:10px }
+  .desktop-login a:hover { background:#fff1e2 }
+  .header { flex-wrap:wrap; gap:12px }
+  .header-title { overflow-wrap:anywhere; min-width:0 }
+  .header-buttons { flex-wrap:wrap; align-items:stretch }
+  .desktop-format { flex:1; font-size:14px; line-height:1.5; padding:8px 0 }
+  .desktop-hint { font-size:13px; line-height:1.65; margin:0 0 16px; color:#536072 }
+  html.dark-mode .desktop-hint { color:#cbd5e1 }
+  @media (max-width:768px) {
+    .header-buttons .btn-mode-toggle { grid-column:auto }
+    .desktop-format { width:100%; padding:0 }
+  }
+</style>`;
+const manage = `<a class="btn btn-secondary desktop-manage" href="/desktop">
+  <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+    <rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/>
+  </svg>桌面管理</a>`;
+
+export function renderDesktopPage(html, page, {host} = {}) {
+  html = html.replace('</head>', styles + '</head>');
+  if (page === 'login') return html.replace('<div class="footer-hint">', `<div class="desktop-login">${manage}</div>$&`);
+  if (page !== 'admin') throw new Error('未知的桌面页面');
+  const hostname = String(host || '').trim().toLowerCase();
+  if (hostname === 'desktop.forkedg.invalid' || !/^[a-z0-9.-]+$/.test(hostname) || new URL('https://' + hostname).hostname !== hostname) {
+    throw new Error('请在桌面管理中设置有效的 Worker 主机名');
+  }
+  html = section(html, '<script data-cfasync="false" src="https://cdn.jsdelivr.net/', '<style>', `
+    <script src="/desktop/vendor/qrcode.min.js"></script>
+    <link rel="stylesheet" href="/desktop/vendor/leaflet.css">
+    <script src="/desktop/vendor/leaflet.js"></script>
+  `);
+  html = section(html, 'function createJsonpRequest(', 'async function fetchIpInfoByIp(', createJsonpRequest.toString() + '\n');
+  html = section(html, 'function launchLocalCfData()', 'function closeLocalOptimizeModal(', `
+    async function launchLocalCfData() {
+      const status = document.getElementById('cfdataLaunchStatus');
+      if (status) status.textContent = '正在打开本地优选工具…';
+      try {
+        const result = await fetch('/desktop/cfdata', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+        if (!result.ok) throw new Error();
+        if (status) status.textContent = '优选工具已在浏览器打开。关闭桌面应用会退出本次启动的工具。';
+      } catch {
+        if (status) status.textContent = '未能启动，请检查登录状态、应用文件和本机 13336 端口。';
+      }
+    }
+  `);
+  html = html.replace('<div class="header-buttons">', '$&' + manage)
+    .replaceAll('window.location.hostname', JSON.stringify(hostname))
+    .replaceAll('当前网页域名', 'Worker 主机名')
+    .replace('安卓直接导入 Windows 配置好的订阅链接。', '安卓可导入桌面版导出的订阅文件。')
+    .replace('安卓导入订阅链接即可。', '安卓可导入订阅文件。');
+
+  // The desktop origin is private to this window. Keep only the real node QR and copy buttons.
+  html = section(html, 'const token = currentConfig.优选订阅生成?.TOKEN;', 'syncHomeBroadbandOption();',
+    "document.getElementById('LinkURL').value = currentConfig.LINK;\n");
+  html = html.replace('📋 获取节点链接', '📋 节点与订阅文件')
+    .replace(/<div class="label-with-hint">\s*<label for="subLink">/, `
+      <p class="desktop-hint">订阅在本机生成。手机可扫描上方的单节点二维码，或导入下方导出的文件。配置变更后需要重新导入，请妥善保管文件。</p>
+      <div class="label-with-hint"><label for="subLink">`)
+    .replace('for="subLink">自适应订阅', 'for="subLink">节点列表');
+  for (const [id, [title, query, filename]] of Object.entries(formats)) {
+    html = section(html, `<input type="text" id="${id}"`, '</div>', `
+      <output class="desktop-format" id="${id}">${title}</output>
+      <div class="btn-container">
+        <button type="button" class="btn btn-qrcode" onclick="desktopSubscription(this,'${query}')">复制内容</button>
+        <button type="button" class="btn btn-primary" onclick="desktopSubscription(this,'${query}','${filename}')">导出文件</button>
+    `);
+  }
+  html = html.replace('function copySubscription(elementId)', () => desktopSubscription.toString() + '\nfunction copySubscription(elementId)');
+
+  // Preserve the original setting on save for profile migration. Do not probe a web converter.
+  html = section(html, '<label for="subAPI">', '<label for="subConfigSelect"', `
+    <label>订阅转换后端</label><input type="hidden" id="subAPI">
+    <span class="desktop-hint">仅在本机转换。保留原后端地址供迁移使用，桌面版不会向该地址发送订阅。</span>
+    </div><div class="form-group" style="align-items:start">
+  `);
+  html = section(html, '<div class="modal-overlay" id="subAPIModal">', '<!-- TelegramBot 通知设置弹窗 -->');
+  html = section(html, 'function openSubAPIModal()', 'function showProxyIPHelpModal()');
+  html = section(html, 'function normalizeSubAPIURL(url)', 'function updateTelegramButtonStates(isConfigured)');
+
+  // The local /version endpoint still controls feature compatibility. Web source is for reference.
+  // Keep ordinary source copying, without posting code to a third-party site on a long press.
+  html = section(html, '// ==================== 复制按钮长按彩蛋', 'async function copyTextToClipboard(text)');
+  html = section(html, 'async function copyLatestWorkerSourceToClipboard()', 'function escapeMarkdownHtml(text)', `
+    function copyLatestWorkerSourceToClipboard() { copyOriginalWorkerSourceWithToast(); }
+    function openLatestPagesZipDownload() { window.open(PAGES_ZIP_DOWNLOAD_URL, '_blank', 'noopener,noreferrer'); }
+  `);
+  html = html.replace('<div class="version-info-actions">', `
+    <p class="desktop-hint">版本号对应本机面板。下方源码为网页版，不能用于替换独立转发 Worker 或升级桌面应用。</p>$&`)
+    .replace('复制最新Worker.js源码 到剪贴板', '复制网页版单文件源码')
+    .replace('下载最新Pages.zip源码 上传部署', '下载网页版源码压缩包')
+    .replace('initVersionCopyEasterEgg();', '');
+  return html;
+}

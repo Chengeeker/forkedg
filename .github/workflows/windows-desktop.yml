@@ -1,0 +1,80 @@
+name: Windows desktop
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-desktop.yml'
+      - 'desktop/**'
+      - 'core/**'
+      - 'shared/**'
+      - 'panel/**'
+      - 'login/**'
+      - 'admin/**'
+      - 'cdn-cgi/trace'
+      - 'local-cfdata/**'
+      - 'tests/desktop-*.test.cjs'
+      - 'docs/windows-desktop.md'
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Run the full offline suite
+        run: node --test "tests/*.test.cjs"
+      - name: Install desktop runtime and bundle static assets
+        run: |
+          npm install --prefix desktop --no-fund --no-audit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node desktop/ui/prepare.cjs
+      - name: Build and test the forwarding-only Worker
+        run: |
+          New-Item -ItemType Directory -Path build/forward,build/pages-core | Out-Null
+          & ./desktop/node_modules/.bin/esbuild.cmd core/standalone.mjs --bundle --format=esm --platform=neutral --target=es2022 --charset=utf8 --legal-comments=inline --outfile=build/forward/standalone.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item core/standalone.toml build/forward/wrangler.toml
+          Copy-Item LICENSE build/forward/
+          Copy-Item build/forward/standalone.mjs build/pages-core/_worker.js
+          if (Select-String -Quiet -Path build/forward/standalone.mjs -Pattern '\.PANEL\b|\.ASSETS\b|\.KV\b|读取config_JSON|/sub\?|管理页面地址|注册桌面摘要') {
+            throw 'Unexpected management code in cloud artifact'
+          }
+          $env:STANDALONE_FILE = (Resolve-Path build/forward/standalone.mjs).Path
+          node --test tests/desktop-offline.test.cjs
+      - name: Verify the Windows converter and real local conversion
+        run: |
+          ./desktop/converter/prepare.ps1 -Destination ./desktop/converter/bin
+          $env:SUBCONVERTER_DIR = (Resolve-Path ./desktop/converter/bin).Path
+          node --test tests/desktop-converter.test.cjs
+      - name: Prepare CFData and the portable Windows x64 application
+        run: |
+          ./local-cfdata/build.ps1
+          ./desktop/package.ps1
+      - name: Check packaged login, original panel, export and restart
+        run: node desktop/smoke.cjs (Resolve-Path build/windows/forkedg/forkedg.exe).Path
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-windows-x64
+          path: build/windows/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-forward-worker
+          path: build/forward/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-forward-pages
+          path: build/pages-core/
+          if-no-files-found: error

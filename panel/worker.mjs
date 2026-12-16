@@ -47,6 +47,7 @@ async function 获取管理页面资源(传入请求, 环境绑定, 管理页面
 			console.warn('读取本地管理页面失败，改用外部面板:', 异常对象?.message || 异常对象);
 		}
 	}
+	if (环境绑定.仅本地资源 === true) return new Response('本地管理资源不可用，请检查应用安装目录。', { status: 503 });
 	return fetch(管理页面地址 + 远程路径 + search);
 }
 

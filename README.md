@@ -13,6 +13,8 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 
 基于 [cmliu/edgetunnel](https://github.com/cmliu/edgetunnel) 修改的 Cloudflare Worker / Pages 隧道与订阅管理项目。本 README 说明本 fork 当前功能和 Pages 关联 GitHub 的部署流程；上游教程、演示站和客户端推荐表不能代替本版本的操作说明或兼容性验证。
 
+**[Windows 桌面版](docs/windows-desktop.md)** 在电脑上管理配置、转换订阅并导出文件，Cloudflare 只运行转发入口。手机导入后可以在电脑关机时独立连接。
+
 **[分离部署指南](docs/split-deployment.md)** 介绍了独立更新转发 Worker 和管理订阅服务的方法。原域名继续接收客户端请求，管理面板、登录、KV 和订阅生成由私有服务处理。已有站点可沿用下方的单文件部署流程。
 
 当前版本包含：
