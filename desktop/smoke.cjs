@@ -54,7 +54,21 @@ async function open(userData, run) {
     check(path.resolve(actual).toLowerCase() === path.resolve(userData).toLowerCase());
     await page.waitForURL(origin + '/desktop');
     page.on('dialog', dialog => dialog.dismiss().catch(() => {}));
-    await run(app, page);
+    const trace = [];
+    const known = ['/login', '/admin', '/admin/config.json', '/desktop/state'];
+    page.on('response', response => {
+      const target = new URL(response.url());
+      if (target.origin === origin && known.includes(target.pathname)) {
+        trace.push([response.request().method(), target.pathname, response.status()]);
+      }
+    });
+    page.on('pageerror', () => trace.push(['renderer exception']));
+    try {
+      await run(app, page);
+    } catch (error) {
+      console.error('[desktop smoke] recent local API status', JSON.stringify(trace.slice(-10)));
+      throw error;
+    }
   } finally {
     await app.close();
   }
@@ -65,12 +79,24 @@ async function login(page, firstRun) {
   await page.waitForURL(origin + '/login');
   const input = page.locator('#password:enabled');
   await input.waitFor();
+  // The login card animates on each launch. Wait for the same ready state with or without a screenshot.
+  await page.evaluate(async () => {
+    const motions = document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(motions.map(a => a.finished));
+  });
   if (firstRun) await capture(page, '02-login');
   await input.fill(password);
-  await page.locator('#loginBtn').click();
+  step('submit the password and check the local response');
+  const [result] = await Promise.all([
+    page.waitForResponse(response => response.url() === origin + '/login' && response.request().method() === 'POST'),
+    page.locator('#loginBtn').click(),
+  ]);
+  check(result.status() === 200 && result.headers()['content-type']?.includes('application/json'));
+  step('wait for the administration document');
+  await page.waitForURL(origin + '/admin', {waitUntil:'commit'});
   step('verify the original admin panel and site identity');
-  await page.waitForURL(origin + '/admin');
-  await page.waitForFunction(() => Boolean(document.querySelector('#LinkURL')?.value));
+  await page.waitForFunction(() => Boolean(document.querySelector('#LinkURL')?.value &&
+    document.querySelector('#nodeHost')?.value && document.querySelector('#nodeUUID')?.value), undefined, {polling:100});
   check(await page.evaluate(expected => {
     const link = new URL(document.querySelector('#LinkURL').value);
     return link.hostname === expected && document.querySelector('#nodeHost').value === expected &&
