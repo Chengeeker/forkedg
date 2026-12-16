@@ -59,6 +59,65 @@ test('first deployment without native KV logs in, creates storage, saves and reo
   const custom = await next.request('https://custom.example/admin/config.json', {headers: {Cookie: cookie}});
   assert.equal((await custom.json()).优选订阅生成.SUBNAME, '持久化验证');
 });
+test('same-origin panel, quick subscription and direct subscription keep their separate routes', async () => {
+  const backend = server(), runtime = await app(backend.fetch);
+  const origin = 'https://site.example';
+  const login = await runtime.request(origin + '/login', {method: 'POST', body: 'password=test-admin'});
+  const headers = {Cookie: login.headers.get('Set-Cookie').split(';')[0]};
+  assert.equal(await (await runtime.request(origin + '/admin', {headers})).text(), '/admin/index.html');
+  await Promise.all(runtime.pending);
+  const config = JSON.parse(backend.data.get('config.json'));
+  config.优选订阅生成.local = true;
+  config.优选订阅生成.本地IP库.随机IP = false;
+  backend.data.set('config.json', JSON.stringify(config));
+  backend.data.set('ADD.txt', '192.0.2.1:443#sample');
+  const quick = await runtime.request(origin + '/' + variables.KEY + '?b64=1');
+  assert.equal(quick.status, 302);
+  const target = new URL(quick.headers.get('Location'), origin);
+  assert.equal(target.origin, origin);
+  assert.equal(target.pathname, '/sub');
+  assert.equal(target.searchParams.get('b64'), '1');
+  assert(target.searchParams.get('token'));
+  const sub = await runtime.request(target);
+  assert.equal(sub.status, 200);
+  assert.equal(sub.headers.get('Profile-web-page-url'), origin + '/admin');
+  assert.match(Buffer.from(await sub.text(), 'base64').toString(), /192\.0\.2\.1:443/);
+  assert.equal((await runtime.request(origin + '/sub?token=invalid')).status, 404);
+  await Promise.all(runtime.pending);
+});
+test('overlapping admin config reads keep each host and native KV isolated', {timeout: 3000}, async () => {
+  const runtime = await app(() => assert.fail('Unexpected API request'));
+  let pause, resume;
+  const paused = new Promise(resolve => { pause = resolve; });
+  const released = new Promise(resolve => { resume = resolve; });
+  async function read(site) {
+    const origin = 'https://' + site + '.example';
+    const KV = {async get(key) {
+      if (key === 'config.json') return JSON.stringify({
+        优选订阅生成: {SUBNAME: site}, 订阅转换配置: {}, 反代: {SOCKS5: {}}, TG: {},
+      });
+      if (key === 'tg.json') {
+        if (site === 'first') { pause(); await released; }
+        return JSON.stringify({ChatID: site + '-chat'});
+      }
+      return '{}';
+    }};
+    const env = {...runtime.env, KV};
+    const login = await runtime.request(origin + '/login', {method: 'POST', body: 'password=test-admin'}, env);
+    const headers = {Cookie: login.headers.get('Set-Cookie').split(';')[0]};
+    const response = await runtime.request(origin + '/admin/config.json', {headers}, env);
+    assert.equal(response.status, 200);
+    const config = await response.json();
+    return [config.HOST, config.HOSTS, config.优选订阅生成.SUBNAME, config.TG.ChatID];
+  }
+  // Finish the second request while the first is suspended between two KV reads.
+  const first = read('first');
+  await paused;
+  const second = await read('second').finally(resume);
+  assert.deepEqual(await first, ['first.example', ['first.example'], 'first', 'first-chat']);
+  assert.deepEqual(second, ['second.example', ['second.example'], 'second', 'second-chat']);
+  assert.equal(runtime.calls.length, 0);
+});
 test('ordinary visitors and unauthenticated admin requests do not access the API', async () => {
   const runtime = await app(() => { throw new Error('Unexpected API request'); });
   assert.equal((await runtime.request('https://project.pages.dev/')).status, 404);

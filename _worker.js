@@ -4,12 +4,13 @@
  * Upstream source: https://github.com/cmliu/edgetunnel
  * Fork modifications and additions by Chengeeker, 2026-09-30 and 2026-10-02.
  * 中文内部命名整理：Chengeeker，2026-11-03。
+ * TCP 转发及上下行队列重构：Chengeeker，2026-12-16。
  *
  * This file is distributed under the GNU General Public License, version 2.
  * See the LICENSE file in the repository for the complete license text.
  */
 // 首行 Version 供管理面板读取源码版本；平台接口、配置键和协议字段保留原名。
-let 运行配置, 中转域名白名单缓存 = null, 调试日志打印 = false;
+let 中转域名白名单缓存 = null, 调试日志打印 = false;
 let 中转域名白名单 = ['*tapecontent.net', '*cloudatacdn.com', '*loadshare.org', '*cdn-centaurus.com', 'scholar.google.com'];
 let 免费家宽节点缓存 = null, 免费家宽节点缓存到期时间 = 0;
 let 用户标识派生缓存 = null;
@@ -132,570 +133,596 @@ function 获取配置存储(环境) {
 	return 存储;
 }
 
+const 用户标识格式正则 = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
+
 async function 处理入口请求(传入请求, 环境绑定, 执行上下文) {
-		let 请求URL文本 = 传入请求.url.replace(/%5[Cc]/g, '').replace(/\\/g, '');
-		const 请求URL锚点索引 = 请求URL文本.indexOf('#');
-		const 请求URL主体部分 = 请求URL锚点索引 === -1 ? 请求URL文本 : 请求URL文本.slice(0, 请求URL锚点索引);
-		if (!请求URL主体部分.includes('?') && /%3f/i.test(请求URL主体部分)) {
-			const 请求URL锚点部分 = 请求URL锚点索引 === -1 ? '' : 请求URL文本.slice(请求URL锚点索引);
-			请求URL文本 = 请求URL主体部分.replace(/%3f/i, '?') + 请求URL锚点部分;
-		}
-		const 请求地址对象 = new URL(请求URL文本);
-		const 自定义管理页面地址 = String(环境绑定.EDT_PAGES_URL || '').trim().replace(/\/+$/, '');
-		const 管理页面地址 = 自定义管理页面地址 || 管理静态页面地址;
-		const 请求客户端标识 = 传入请求.headers.get('User-Agent') || 'null';
-		const 连接升级头 = (传入请求.headers.get('Upgrade') || '').toLowerCase(), 内容类型值 = (传入请求.headers.get('content-type') || '').toLowerCase();
-		const 管理员密码 = 环境绑定.ADMIN || 环境绑定.admin || 环境绑定.PASSWORD || 环境绑定.password || 环境绑定.pswd || 环境绑定.TOKEN || 环境绑定.KEY || 环境绑定.UUID || 环境绑定.uuid;
-		const 加密秘钥 = 环境绑定.KEY || '勿动此默认密钥，有需求请自行通过添加变量KEY进行修改';
-		const 用户标识格式正则 = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
-		const 环境用户标识 = 环境绑定.UUID || 环境绑定.uuid;
-		let 用户凭据标识;
-		if (环境用户标识 && 用户标识格式正则.test(环境用户标识)) 用户凭据标识 = 环境用户标识.toLowerCase();
-		else {
-			const 派生输入 = 管理员密码 + 加密秘钥;
-			if (用户标识派生缓存?.输入 === 派生输入) 用户凭据标识 = 用户标识派生缓存.标识;
-			else {
-				const 用户标识派生摘要 = await 计算双重摘要(派生输入);
-				用户凭据标识 = [用户标识派生摘要.slice(0, 8), 用户标识派生摘要.slice(8, 12), '4' + 用户标识派生摘要.slice(13, 16), '8' + 用户标识派生摘要.slice(17, 20), 用户标识派生摘要.slice(20)].join('-');
-				// 仅保留一份已完成的固定凭据结果，变量变化即重新派生，不跨请求复用异步任务。
-				用户标识派生缓存 = { 输入: 派生输入, 标识: 用户凭据标识 };
-			}
-		}
-		const 主机候选集合 = 环境绑定.HOST ? (await 整理成数组(环境绑定.HOST)).map(h => h.toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0]) : [请求地址对象.hostname];
-		const 首选主机 = 主机候选集合[0];
-		const 访问路径 = 请求地址对象.pathname.slice(1).toLowerCase();
-		let 是无效传输请求 = false;
-		调试日志打印 = ['1', 'true'].includes(环境绑定.DEBUG) || 调试日志打印;
-		预加载竞速拨号 = ['1', 'true'].includes(环境绑定.PRELOAD_RACE_DIAL) || 预加载竞速拨号;
-		反代并发拨号数 = Math.max(1, Number(环境绑定.PROXY_CONCURRENT_DIAL) || 反代并发拨号数);
-		TCP并发拨号数 = Math.max(1, Number(环境绑定.TCP_CONCURRENT_DIAL) || TCP并发拨号数);
-		if (!环境绑定.TCP_CONCURRENT_DIAL && TCP并发拨号数 !== 1 && 识别运营商(传入请求) === 'cmcc') TCP并发拨号数 = 1;
-		let 默认反代IP = (`${传入请求.cf.colo}.${特征码字典[0]}.${特征码字典[1]}SsSs.nEt`).toLowerCase(), 默认反代兜底 = true;
-		if (环境绑定.PROXYIP) {
-			const 备用出口集合 = await 整理成数组(环境绑定.PROXYIP);
-			默认反代IP = 备用出口集合[Math.floor(Math.random() * 备用出口集合.length)];
-			默认反代兜底 = false;
-		};
-		const 访问IP = 传入请求.headers.get('CF-Connecting-IP') || 传入请求.headers.get('True-Client-IP') || 传入请求.headers.get('X-Real-IP') || 传入请求.headers.get('X-Forwarded-For') || 传入请求.headers.get('Fly-Client-IP') || 传入请求.headers.get('X-Appengine-Remote-Addr') || 传入请求.headers.get('X-Cluster-Client-IP') || '未知IP';
-		const [本机标识头, 本机标识键] = 获取本机标识(用户凭据标识);
-		if (中转域名白名单缓存 === null) {
-			if (环境绑定.GO2SOCKS5) 中转域名白名单 = [...new Set(中转域名白名单.concat(await 整理成数组(环境绑定.GO2SOCKS5)))];
-			中转域名白名单缓存 = 中转域名白名单;
-		} else 中转域名白名单 = 中转域名白名单缓存;
-		if (访问路径 === 'version') {// 版本信息接口
-			const 请求UUID = (请求地址对象.searchParams.get('uuid') || '').toLowerCase();
-			if (用户标识格式正则.test(请求UUID)) {
-				const 目标UUID = String(用户凭据标识).toLowerCase();
-				let 请求前8总和 = 0, 目标前8总和 = 0;
-				for (let i = 0; i < 8; i++) {
-					const 请求码 = 请求UUID.charCodeAt(i);
-					请求前8总和 += 请求码 <= 57 ? 请求码 - 48 : 请求码 - 87;
-					const 目标码 = 目标UUID.charCodeAt(i);
-					目标前8总和 += 目标码 <= 57 ? 目标码 - 48 : 目标码 - 87;
-				}
-				if (请求前8总和 === 目标前8总和 && 请求UUID.slice(-12) === 目标UUID.slice(-12)) return new Response(JSON.stringify({ Version: 数字版本号 }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-			}
-		} else if (管理员密码 && 连接升级头 === 'websocket') {// WebSocket代理
-			const 反代上下文 = await 反代参数获取(请求地址对象, 用户凭据标识, 默认反代IP, 默认反代兜底);
-			输出调试信息(`[WebSocket] 命中请求: ${请求地址对象.pathname}${请求地址对象.search}`);
-			const 传输响应 = await 处理WS请求(传入请求, 用户凭据标识, 请求地址对象, 反代上下文);
-			if (传输响应) return 传输响应;
-			是无效传输请求 = true;
-		} else if (管理员密码 && !访问路径.startsWith('admin/') && 访问路径 !== 'login' && 传入请求.method === 'POST') {// gRPC/叉HTTP代理
-			const 反代上下文 = await 反代参数获取(请求地址对象, 用户凭据标识, 默认反代IP, 默认反代兜底);
-			const 命中叉HTTP特征 = !!传入请求.headers.get(本机标识头) || !!请求地址对象.searchParams.get(本机标识键);
-			let 传输响应;
-			if (!命中叉HTTP特征 && 内容类型值.startsWith('application/grpc')) {
-				输出调试信息(`[gRPC] 命中请求: ${请求地址对象.pathname}${请求地址对象.search}`);
-				传输响应 = await 处理gRPC请求(传入请求, 用户凭据标识, 反代上下文);
-			} else {
-				输出调试信息(`[叉HTTP] 命中请求: ${请求地址对象.pathname}${请求地址对象.search}`);
-				传输响应 = await 处理叉HTTP请求(传入请求, 用户凭据标识, 反代上下文);
-			}
-			if (传输响应) return 传输响应;
-			是无效传输请求 = true;
-		} else {
-			if (请求地址对象.protocol === 'http:') return Response.redirect(请求地址对象.href.replace(`http://${请求地址对象.hostname}`, `https://${请求地址对象.hostname}`), 301);
-			if (!管理员密码) return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/noADMIN/index.html', '/noADMIN').then(r => { const 报头集合 = new Headers(r.headers); 报头集合.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); 报头集合.set('Pragma', 'no-cache'); 报头集合.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers: 报头集合 }) });
-			环境绑定 = { ...环境绑定, KV: 获取配置存储(环境绑定) };
-			if (环境绑定.KV && typeof 环境绑定.KV.get === 'function') {
-				const 区分大小写访问路径 = 请求地址对象.pathname.slice(1);
-				if (区分大小写访问路径 === 加密秘钥 && 加密秘钥 !== '勿动此默认密钥，有需求请自行通过添加变量KEY进行修改') {//快速订阅
-					const 查询参数集合 = new URLSearchParams(请求地址对象.search);
-					查询参数集合.set('token', await 计算双重摘要(首选主机 + 用户凭据标识));
-					return new Response('重定向中...', { status: 302, headers: { 'Location': `/sub?${查询参数集合.toString()}` } });
-				} else if (访问路径 === 'login') {//处理登录页面和登录请求
-					const 请求会话字段 = 传入请求.headers.get('Cookie') || '';
-					const 认证会话值 = 请求会话字段.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
-					if (认证会话值 == await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)) return new Response('重定向中...', { status: 302, headers: { 'Location': '/admin' } });
-					if (传入请求.method === 'POST') {
-						const 表单文本 = await 传入请求.text();
-						const 查询参数集合 = new URLSearchParams(表单文本);
-						const 输入密码 = 查询参数集合.get('password');
-						if (输入密码 === (typeof 管理员密码 === 'string' ? 管理员密码.replace(/[\r\n]/g, '') : 管理员密码)) {
-							// 密码正确，设置cookie并返回成功标记
-							const 响应 = new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							响应.headers.set('Set-Cookie', `auth=${await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)}; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`);
-							return 响应;
-						}
-					}
-					return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/login/index.html', '/login');
-				} else if (访问路径 === 'admin' || 访问路径.startsWith('admin/')) {//验证cookie后响应管理页面
-					const 请求会话字段 = 传入请求.headers.get('Cookie') || '';
-					const 认证会话值 = 请求会话字段.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
-					// 没有cookie或cookie错误，跳转到/login页面
-					if (!认证会话值 || 认证会话值 !== await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)) return new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
-					if (访问路径 === 'admin/log.json') {// 读取日志内容
-						const 读取日志内容 = await 环境绑定.KV.get('log.json') || '[]';
-						return new Response(读取日志内容, { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-					} else if (区分大小写访问路径 === 'admin/getCloudflareUsage') {// 查询请求量
-						try {
-							const Usage_JSON = await 查询平台使用量(请求地址对象.searchParams.get('Email'), 请求地址对象.searchParams.get('GlobalAPIKey'), 请求地址对象.searchParams.get('AccountID'), 请求地址对象.searchParams.get('APIToken'));
-							return new Response(JSON.stringify(Usage_JSON, null, 2), { status: 200, headers: { 'Content-Type': 'application/json' } });
-						} catch (失败原因) {
-							const 错误响应内容 = { msg: '查询请求量失败，失败原因：' + 失败原因.message, error: 失败原因.message };
-							return new Response(JSON.stringify(错误响应内容, null, 2), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-						}
-					} else if (区分大小写访问路径 === 'admin/getADDAPI') {// 验证优选API
-						if (请求地址对象.searchParams.get('url')) {
-							const 待验证优选URL = 请求地址对象.searchParams.get('url');
-							try {
-								new URL(待验证优选URL);
-								const 请求优选API内容 = await 请求优选API([待验证优选URL], 请求地址对象.searchParams.get('port') || '443', 本机标识头);
-								let 优选API的IP = 请求优选API内容[0].length > 0 ? 请求优选API内容[0] : 请求优选API内容[1];
-								优选API的IP = 优选API的IP.map(item => item.replace(/#(.+)$/, (_, remark) => '#' + decodeURIComponent(remark)));
-								return new Response(JSON.stringify({ success: true, data: 优选API的IP }, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							} catch (失败原因) {
-								const 错误响应内容 = { msg: '验证优选API失败，失败原因：' + 失败原因.message, error: 失败原因.message };
-								return new Response(JSON.stringify(错误响应内容, null, 2), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							}
-						}
-						return new Response(JSON.stringify({ success: false, data: [] }, null, 2), { status: 403, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-					} else if (访问路径 === 'admin/check') {// 代理检查
-						const 代理协议 = ['socks5', 'http', 'https', 'turn', 'sstp'].find(类型 => 请求地址对象.searchParams.has(类型)) || null;
-						if (!代理协议) return new Response(JSON.stringify({ error: '缺少代理参数' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-						const 代理参数 = 请求地址对象.searchParams.get(代理协议);
-						const 开始时刻 = Date.now();
-						let 检测代理响应;
-						try {
-							const 解析后检测账号 = await 获取SOCKS5账号(代理参数, 获取代理默认端口(代理协议));
-							const { username, password, hostname, port } = 解析后检测账号;
-							const 完整代理参数 = username && password ? `${username}:${password}@${hostname}:${port}` : `${hostname}:${port}`;
-							try {
-								const 检测主机 = 'cloudflare.com', 检测端口 = 443, 局部文本编码器 = new TextEncoder(), 局部文本解码器 = new TextDecoder();
-								const TCP连接 = 创建请求TCP连接器(传入请求);
-								let 字节流连接 = null, 加密字节流连接 = null;
-								try {
-									字节流连接 = 代理协议 === 'socks5'
-										? await 建立认证中转连接(检测主机, 检测端口, new Uint8Array(0), TCP连接, 解析后检测账号)
-										: 代理协议 === 'turn'
-											? await 建立中继出口连接(解析后检测账号, 检测主机, 检测端口, TCP连接)
-											: 代理协议 === 'sstp'
-												? await 建立封装流出口连接(解析后检测账号, 检测主机, 检测端口, TCP连接)
-												: (代理协议 === 'https' && 是数字主机地址(hostname)
-													? await 建立加密中转连接(检测主机, 检测端口, new Uint8Array(0), TCP连接, 解析后检测账号)
-													: await 建立隧道中转连接(检测主机, 检测端口, new Uint8Array(0), 代理协议 === 'https', TCP连接, 解析后检测账号));
-									if (!字节流连接) throw new Error('无法连接到代理服务器');
-									加密字节流连接 = new 安全层客户端(字节流连接, { serverName: 检测主机, insecure: true });
-									await 加密字节流连接.handshake();
-									await 加密字节流连接.write(局部文本编码器.encode(`GET /cdn-cgi/trace HTTP/1.1\r\nHost: ${检测主机}\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n`));
-									let 响应缓存字节 = new Uint8Array(0), 响应头结束索引 = -1, 响应正文长度 = null, 采用分块编码 = false;
-									const 最大响应字节 = 64 * 1024;
-									while (响应缓存字节.length < 最大响应字节) {
-										const value = await 加密字节流连接.read();
-										if (!value) break;
-										if (value.byteLength === 0) continue;
-										响应缓存字节 = 拼接字节数据(响应缓存字节, value);
-										if (响应头结束索引 === -1) {
-											const crlfcrlf = 响应缓存字节.findIndex((_, i) => i < 响应缓存字节.length - 3 && 响应缓存字节[i] === 0x0d && 响应缓存字节[i + 1] === 0x0a && 响应缓存字节[i + 2] === 0x0d && 响应缓存字节[i + 3] === 0x0a);
-											if (crlfcrlf !== -1) {
-												响应头结束索引 = crlfcrlf + 4;
-												const 报头集合 = 局部文本解码器.decode(响应缓存字节.slice(0, 响应头结束索引));
-												const 响应状态行 = 报头集合.split('\r\n')[0] || '';
-												const 响应状态匹配 = 响应状态行.match(/HTTP\/\d\.\d\s+(\d+)/);
-												const 响应状态码 = 响应状态匹配 ? parseInt(响应状态匹配[1], 10) : NaN;
-												if (!Number.isFinite(响应状态码) || 响应状态码 < 200 || 响应状态码 >= 300) throw new Error(`代理检测请求失败: ${响应状态行 || '无效响应'}`);
-												const 正文长度匹配 = 报头集合.match(/\r\nContent-Length:\s*(\d+)/i);
-												if (正文长度匹配) 响应正文长度 = parseInt(正文长度匹配[1], 10);
-												采用分块编码 = /\r\nTransfer-Encoding:\s*chunked/i.test(报头集合);
-											}
-										}
-										if (响应头结束索引 !== -1 && 响应正文长度 !== null && 响应缓存字节.length >= 响应头结束索引 + 响应正文长度) break;
-										if (响应头结束索引 !== -1 && 采用分块编码 && 局部文本解码器.decode(响应缓存字节).includes('\r\n0\r\n\r\n')) break;
-									}
-									if (响应头结束索引 === -1) throw new Error('代理检测响应头过长或无效');
-									const 接收响应 = 局部文本解码器.decode(响应缓存字节);
-									const ip = 接收响应.match(/(?:^|\n)ip=(.*)/)?.[1];
-									const loc = 接收响应.match(/(?:^|\n)loc=(.*)/)?.[1];
-									if (!ip || !loc) throw new Error('代理检测响应无效');
-									检测代理响应 = { success: true, proxy: 代理协议 + "://" + 完整代理参数, ip, loc, responseTime: Date.now() - 开始时刻 };
-								} finally {
-									try { 加密字节流连接 ? 加密字节流连接.close() : await 字节流连接?.close?.() } catch (e) { }
-								}
-							} catch (异常对象) {
-								检测代理响应 = { success: false, error: 异常对象.message, proxy: 代理协议 + "://" + 完整代理参数, responseTime: Date.now() - 开始时刻 };
-							}
-						} catch (失败原因) {
-							检测代理响应 = { success: false, error: 失败原因.message, proxy: 代理协议 + "://" + 代理参数, responseTime: Date.now() - 开始时刻 };
-						}
-						return new Response(JSON.stringify(检测代理响应, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-					}
-
-					运行配置 = await 读取config_JSON(环境绑定, 首选主机, 用户凭据标识, 请求客户端标识);
-
-					if (访问路径 === 'admin/init') {// 重置配置为默认值
-						try {
-							运行配置 = await 读取config_JSON(环境绑定, 首选主机, 用户凭据标识, 请求客户端标识, true);
-							执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Init_Config', 运行配置));
-							运行配置.init = '配置已重置为默认值';
-							return new Response(JSON.stringify(运行配置, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-						} catch (失败原因) {
-							if (失败原因?.存储接口错误) throw 失败原因;
-							const 错误响应内容 = { msg: '配置重置失败，失败原因：' + 失败原因.message, error: 失败原因.message };
-							return new Response(JSON.stringify(错误响应内容, null, 2), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-						}
-					} else if (传入请求.method === 'POST') {// 处理 KV 操作（POST 请求）
-						if (访问路径 === 'admin/config.json') { // 保存config.json配置
-							try {
-								const newConfig = await 传入请求.json();
-								// 验证配置完整性
-								if (!newConfig.UUID || !newConfig.HOST) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-
-								// 保存到 KV
-								await 环境绑定.KV.put('config.json', JSON.stringify(newConfig, null, 2));
-								执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Config', 运行配置));
-								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							} catch (异常对象) {
-								if (异常对象?.存储接口错误) throw 异常对象;
-								console.error('保存配置失败:', 异常对象);
-								return new Response(JSON.stringify({ error: '保存配置失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							}
-						} else if (访问路径 === 'admin/cf.json') { // 保存cf.json配置
-							try {
-								const newConfig = await 传入请求.json();
-								const CF_JSON = { Email: null, GlobalAPIKey: null, AccountID: null, APIToken: null, UsageAPI: null };
-								if (!newConfig.init || newConfig.init !== true) {
-									if (newConfig.Email && newConfig.GlobalAPIKey) {
-										CF_JSON.Email = newConfig.Email;
-										CF_JSON.GlobalAPIKey = newConfig.GlobalAPIKey;
-									} else if (newConfig.AccountID && newConfig.APIToken) {
-										CF_JSON.AccountID = newConfig.AccountID;
-										CF_JSON.APIToken = newConfig.APIToken;
-									} else if (newConfig.UsageAPI) {
-										CF_JSON.UsageAPI = newConfig.UsageAPI;
-									} else {
-										return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-									}
-								}
-
-								// 保存到 KV
-								await 环境绑定.KV.put('cf.json', JSON.stringify(CF_JSON, null, 2));
-								执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Config', 运行配置));
-								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							} catch (异常对象) {
-								if (异常对象?.存储接口错误) throw 异常对象;
-								console.error('保存配置失败:', 异常对象);
-								return new Response(JSON.stringify({ error: '保存配置失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							}
-						} else if (访问路径 === 'admin/tg.json') { // 保存tg.json配置
-							try {
-								const newConfig = await 传入请求.json();
-								if (newConfig.init && newConfig.init === true) {
-									const TG_JSON = { BotToken: null, ChatID: null };
-									await 环境绑定.KV.put('tg.json', JSON.stringify(TG_JSON, null, 2));
-								} else {
-									if (!newConfig.BotToken || !newConfig.ChatID) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-									await 环境绑定.KV.put('tg.json', JSON.stringify(newConfig, null, 2));
-								}
-								执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Config', 运行配置));
-								return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							} catch (异常对象) {
-								if (异常对象?.存储接口错误) throw 异常对象;
-								console.error('保存配置失败:', 异常对象);
-								return new Response(JSON.stringify({ error: '保存配置失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							}
-						} else if (区分大小写访问路径 === 'admin/ADD.txt') { // 保存自定义优选IP
-							try {
-								const customIPs = await 传入请求.text();
-								await 环境绑定.KV.put('ADD.txt', customIPs);// 保存到 KV
-								执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Custom_IPs', 运行配置));
-								return new Response(JSON.stringify({ success: true, message: '自定义IP已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							} catch (异常对象) {
-								if (异常对象?.存储接口错误) throw 异常对象;
-								console.error('保存自定义IP失败:', 异常对象);
-								return new Response(JSON.stringify({ error: '保存自定义IP失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-							}
-						} else return new Response(JSON.stringify({ error: '不支持的POST请求路径' }), { status: 404, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-					} else if (访问路径 === 'admin/config.json') {// 处理 admin/config.json 请求，返回JSON
-						return new Response(JSON.stringify(运行配置, null, 2), { status: 200, headers: { 'Content-Type': 'application/json' } });
-					} else if (区分大小写访问路径 === 'admin/ADD.txt') {// 处理 admin/ADD.txt 请求，返回本地优选IP
-						let 本地优选IP = await 环境绑定.KV.get('ADD.txt') || 'null';
-						if (本地优选IP == 'null') 本地优选IP = (await 生成随机IP(传入请求, 运行配置.优选订阅生成.本地IP库.随机数量, 运行配置.优选订阅生成.本地IP库.指定端口))[1];
-						return new Response(本地优选IP, { status: 200, headers: { 'Content-Type': 'text/plain;charset=utf-8', 'asn': 传入请求.cf.asn } });
-					} else if (访问路径 === 'admin/cf.json') {// CF配置文件
-						return new Response(JSON.stringify(传入请求.cf, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
-					}
-
-					执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Admin_Login', 运行配置));
-					return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/admin/index.html', '/admin', 请求地址对象.search);
-				} else if (访问路径 === 'logout' || 用户标识格式正则.test(访问路径)) {//清除cookie并跳转到登录页面
-					const 响应 = new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
-					响应.headers.set('Set-Cookie', 'auth=; Path=/; Max-Age=0; HttpOnly');
-					return 响应;
-				} else if (访问路径 === 'sub') {//处理订阅请求
-					const 订阅TOKEN = await 计算双重摘要(首选主机 + 用户凭据标识), 作为优选订阅生成器 = ['1', 'true'].includes(环境绑定.BEST_SUB) && 请求地址对象.searchParams.get('host') === 'example.com' && 请求地址对象.searchParams.get('uuid') === '00000000-0000-4000-8000-000000000000' && 请求客户端标识.toLowerCase().includes('tunnel (https://github.com/' + 特征码字典[1] + '/edge');
-					const 请求TOKEN = 请求地址对象.searchParams.get('token');
-					const 用户客户端请求订阅 = 请求TOKEN === 订阅TOKEN;
-					const 当前日序号 = Math.floor(Date.now() / 86400000);
-					const 订阅转换后端TOKEN种子 = 编码带密钥文本(订阅TOKEN, 用户凭据标识);
-					const [今日订阅转换后端专属TOKEN, 昨日订阅转换后端专属TOKEN] = await Promise.all([
-						计算双重摘要(订阅转换后端TOKEN种子 + 当前日序号),
-						计算双重摘要(订阅转换后端TOKEN种子 + (当前日序号 - 1)),
-					]);
-					const 订阅转换后端请求订阅 = 请求TOKEN === 今日订阅转换后端专属TOKEN || 请求TOKEN === 昨日订阅转换后端专属TOKEN;
-					if (用户客户端请求订阅 || 订阅转换后端请求订阅 || 作为优选订阅生成器) {
-						运行配置 = await 读取config_JSON(环境绑定, 首选主机, 用户凭据标识, 请求客户端标识);
-						if (作为优选订阅生成器) 执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Get_Best_SUB', 运行配置, false));
-						else 执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Get_SUB', 运行配置));
-						const 小写客户端标识 = 请求客户端标识.toLowerCase();
-						const 响应头集合 = {
-							"content-type": "text/plain; charset=utf-8",
-							"Profile-Update-Interval": 运行配置.优选订阅生成.SUBUpdateTime,
-							"Profile-web-page-url": 请求地址对象.protocol + '//' + 请求地址对象.host + '/admin',
-							"Cache-Control": "no-store",
-						};
-						const 家宽订阅请求 = ['home', 'vg', 'jk', '家宽'].includes((请求地址对象.searchParams.get('target') || '').trim().toLowerCase());
-						if (家宽订阅请求) {
-							if (运行配置.订阅转换配置.免费家宽 !== true) {
-								return new Response('免费家宽链式未启用，请先在管理后台的「订阅转换配置」中开启。', {
-									status: 403,
-									headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
-								});
-							}
-							try {
-								const 家宽订阅内容 = await 生成免费家宽订阅(运行配置, 请求地址对象.hostname);
-								响应头集合['content-type'] = 'application/x-yaml; charset=utf-8';
-								if (!小写客户端标识.includes('mozilla')) 响应头集合['Content-Disposition'] = `attachment; filename*=utf-8''${encodeURIComponent(运行配置.优选订阅生成.SUBNAME + '-home')}.yaml`;
-								return new Response(家宽订阅内容, { status: 200, headers: 响应头集合 });
-							} catch (异常对象) {
-								console.error('[免费家宽] 生成订阅失败:', 异常对象?.message || 异常对象);
-								return new Response('免费家宽节点暂时拉取失败：' + (异常对象?.message || 异常对象) + '\n请稍后重试，客户端会继续保留上一份订阅。', {
-									status: 503,
-									headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
-								});
-							}
-						}
-						if (运行配置.CF.Usage.success) {
-							const 页面请求统计 = 运行配置.CF.Usage.pages;
-							const 脚本请求统计 = 运行配置.CF.Usage.workers;
-							const total = Number.isFinite(运行配置.CF.Usage.max) ? (运行配置.CF.Usage.max / 1000) * 1024 : 1024 * 100;
-							响应头集合["Subscription-Userinfo"] = `upload=${页面请求统计}; download=${脚本请求统计}; total=${total}; expire=4102329600`; // 2099-12-31 到期时间
-						}
-						const 来自订阅转换服务 = 请求地址对象.searchParams.has('b64') || 请求地址对象.searchParams.has('base64') || 传入请求.headers.get('subconverter-request') || 传入请求.headers.get('subconverter-version') || 小写客户端标识.includes('subconverter') || 小写客户端标识.includes(('CF-Workers-SUB').toLowerCase()) || 作为优选订阅生成器;
-						const 订阅类型 = 来自订阅转换服务
-							? 'mixed'
-							: 请求地址对象.searchParams.has('target')
-								? 请求地址对象.searchParams.get('target')
-								: 请求地址对象.searchParams.has('clash') || 小写客户端标识.includes('clash') || 小写客户端标识.includes('meta') || 小写客户端标识.includes('mihomo')
-									? 'clash'
-									: 请求地址对象.searchParams.has('sb') || 请求地址对象.searchParams.has('singbox') || 小写客户端标识.includes('singbox') || 小写客户端标识.includes('sing-box')
-										? 'singbox'
-										: 请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')
-											? 'surge&ver=4'
-											: 请求地址对象.searchParams.has('quanx') || 小写客户端标识.includes('quantumult')
-												? 'quanx'
-												: 请求地址对象.searchParams.has('loon') || 小写客户端标识.includes('loon')
-													? 'loon'
-													: 'mixed';
-
-						if (!小写客户端标识.includes('mozilla')) 响应头集合["Content-Disposition"] = `attachment; filename*=utf-8''${encodeURIComponent(运行配置.优选订阅生成.SUBNAME)}`;
-						const 协议类型 = ((请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')) && 运行配置.协议类型 !== 'ss') ? 'tro' + 'jan' : 运行配置.协议类型;
-						let 订阅内容 = '';
-						if (订阅类型 === 'mixed') {
-							const TLS分片参数 = 运行配置.TLS分片 == 'Shadowrocket' ? `&fragment=${encodeURIComponent('1,40-60,30-50,tlshello')}` : 运行配置.TLS分片 == 'Happ' ? `&fragment=${encodeURIComponent('3,1,tlshello')}` : '';
-							let 完整优选IP = [], 其他节点LINK = '', 反代IP池 = [];
-
-							if (!请求地址对象.searchParams.has('sub') && 运行配置.优选订阅生成.local) { // 本地生成订阅
-								const 完整优选列表 = 运行配置.优选订阅生成.本地IP库.随机IP ? (
-									await 生成随机IP(传入请求, 运行配置.优选订阅生成.本地IP库.随机数量, 运行配置.优选订阅生成.本地IP库.指定端口)
-								)[0] : await 环境绑定.KV.get('ADD.txt') ? await 整理成数组(await 环境绑定.KV.get('ADD.txt')) : (
-									await 生成随机IP(传入请求, 运行配置.优选订阅生成.本地IP库.随机数量, 运行配置.优选订阅生成.本地IP库.指定端口)
-								)[0];
-								const 优选API = [], 优选IP = [], 其他节点 = [];
-								for (const 元素 of 完整优选列表) {
-									if (元素.toLowerCase().startsWith('sub://')) {
-										优选API.push(元素);
-									} else {
-										const 备注位置 = 元素.indexOf('#');
-										const 地址部分 = 备注位置 > -1 ? 元素.slice(0, 备注位置) : 元素;
-										const 备注部分 = 备注位置 > -1 ? 元素.slice(备注位置) : '';
-										const subMatch = 元素.match(/sub\s*=\s*([^\s&#]+)/i);
-										if (subMatch && subMatch[1].trim().includes('.')) {
-											const 优选IP作为反代IP = 元素.toLowerCase().includes('proxyip=true');
-											if (优选IP作为反代IP) 优选API.push('sub://' + subMatch[1].trim() + "?proxyip=true" + (元素.includes('#') ? ('#' + 元素.split('#')[1]) : ''));
-											else 优选API.push('sub://' + subMatch[1].trim() + (元素.includes('#') ? ('#' + 元素.split('#')[1]) : ''));
-										} else if (地址部分.toLowerCase().startsWith('https://')) {
-											优选API.push(元素);
-										} else if (地址部分.toLowerCase().includes('://')) {
-											if (元素.includes('#')) {
-												const 地址备注分离 = 元素.split('#');
-												其他节点.push(地址备注分离[0] + '#' + encodeURIComponent(decodeURIComponent(地址备注分离[1])));
-											} else 其他节点.push(元素);
-										} else {
-											if (地址部分.includes('*')) {
-												优选IP.push(替换星号为随机字符(地址部分) + 备注部分);
-											} else 优选IP.push(元素);
-										}
-									}
-								}
-								const 请求优选API内容 = await 请求优选API(优选API, '443', 本机标识头);
-								const 合并其他节点数组 = [...new Set(其他节点.concat(请求优选API内容[1]))];
-								其他节点LINK = 合并其他节点数组.length > 0 ? 合并其他节点数组.join('\n') + '\n' : '';
-								const 优选API的IP = 请求优选API内容[0];
-								反代IP池 = 请求优选API内容[3] || [];
-								完整优选IP = [...new Set(优选IP.concat(优选API的IP))];
-							} else { // 优选订阅生成器
-								let 优选订阅生成器HOST = 请求地址对象.searchParams.get('sub') || 运行配置.优选订阅生成.SUB;
-								const [优选生成器IP数组, 优选生成器其他节点] = await 获取优选订阅生成器数据(优选订阅生成器HOST, 本机标识头);
-								完整优选IP = 完整优选IP.concat(优选生成器IP数组);
-								其他节点LINK += 优选生成器其他节点;
-							}
-							const ECHLINK参数 = 运行配置.ECH ? `&ech=${encodeURIComponent((运行配置.ECHConfig.SNI ? 运行配置.ECHConfig.SNI + '+' : '') + 运行配置.ECHConfig.DNS)}` : '';
-							const isLoonOrSurge = 小写客户端标识.includes('loon') || 小写客户端标识.includes('surge');
-							const { type: 传输协议, 路径字段名, 域名字段名 } = 获取传输协议配置(运行配置);
-							订阅内容 = 其他节点LINK + 完整优选IP.map(原始地址 => {
-								// 统一正则: 匹配 域名/IPv4/IPv6地址 + 可选端口 + 可选备注
-								// 示例:
-								//   - 域名: hj.xmm1993.top:2096#备注 或 example.com
-								//   - IPv4: 166.0.188.128:443#Los Angeles 或 166.0.188.128
-								//   - IPv6: [2606:4700::]:443#CMCC 或 [2606:4700::]
-								const regex = /^(\[[\da-fA-F:]+\]|[\d.]+|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*)(?::(\d+))?(?:#(.+))?$/;
-								const match = 原始地址.match(regex);
-
-								let 节点地址, 节点端口 = "443", 节点备注;
-
-								if (match) {
-									节点地址 = match[1];  // IP地址或域名(可能带方括号)
-									节点端口 = match[2] ? match[2] : '443';  // 端口默认443，SS noTLS在生成链接时再映射
-									节点备注 = match[3] || 节点地址;  // 备注,默认为地址本身
-								} else {
-									// 不规范的格式，跳过处理返回null
-									console.warn(`[订阅内容] 不规范的IP格式已忽略: ${原始地址}`);
-									return null;
-								}
-
-								let 完整节点路径 = 运行配置.完整节点路径;
-
-								const 链式代理匹配 = 节点备注.match(/\$(socks5|http|https|turn|sstp):\/\/([^#\s]+)/i);
-								if (链式代理匹配) {
-									try {
-										const 代理协议 = 链式代理匹配[1].toLowerCase(), 代理参数 = 链式代理匹配[2];
-										const 链式代理数据 = { type: 代理协议, ...获取SOCKS5账号(代理参数, 获取代理默认端口(代理协议)) };
-										完整节点路径 = `/video/${编码带密钥文本(JSON.stringify(链式代理数据), 用户凭据标识) + (运行配置.启用0RTT ? '?ed=2560' : '')}`;
-										节点备注 = 节点备注.replace(链式代理匹配[0], '').trim() || 节点地址;
-									} catch (异常对象) {
-										console.warn(`[订阅内容] 链式代理解析失败，已忽略该指令: ${链式代理匹配[0]} (${异常对象 && 异常对象.message ? 异常对象.message : 异常对象})`);
-									}
-								} else if (反代IP池.length > 0) {
-									const 匹配到的反代IP = 反代IP池.find(p => p.includes(节点地址));
-									if (匹配到的反代IP) 完整节点路径 = (`${运行配置.PATH}/proxyip=${匹配到的反代IP}`).replace(/\/\//g, '/') + (运行配置.启用0RTT ? '?ed=2560' : '');
-								}
-								if (isLoonOrSurge) 完整节点路径 = 完整节点路径.replace(/,/g, '%2C');
-
-								if (协议类型 === 'ss' && !作为优选订阅生成器) {
-									if (!运行配置.SS.TLS) {
-										const TLS端口 = [443, 2053, 2083, 2087, 2096, 8443];
-										const NOTLS端口 = [80, 2052, 2082, 2086, 2095, 8080];
-										节点端口 = String(NOTLS端口[TLS端口.indexOf(Number(节点端口))] ?? 节点端口);
-									}
-									完整节点路径 = (完整节点路径.includes('?') ? 完整节点路径.replace('?', '?enc=' + 运行配置.SS.加密方式 + '&') : (完整节点路径 + '?enc=' + 运行配置.SS.加密方式)).replace(/([=,])/g, '\\$1');
-									if (!来自订阅转换服务) 完整节点路径 = 完整节点路径 + ';mux=0';
-									return `${协议类型}://${btoa(运行配置.SS.加密方式 + ':00000000-0000-4000-8000-000000000000')}@${节点地址}:${节点端口}?plugin=v2${encodeURIComponent('ray-plugin;mode=websocket;host=example.com;path=' + (运行配置.随机路径 ? 随机路径(完整节点路径) : 完整节点路径) + (运行配置.SS.TLS ? ';tls' : '')) + ECHLINK参数 + TLS分片参数}#${encodeURIComponent(节点备注)}`;
-								} else {
-									const 传输路径参数值 = 获取传输路径参数值(运行配置, 完整节点路径, 作为优选订阅生成器);
-									return `${协议类型}://00000000-0000-4000-8000-000000000000@${节点地址}:${节点端口}?security=tls&type=${传输协议 + ECHLINK参数}&${域名字段名}=example.com&fp=${运行配置.Fingerprint}&sni=example.com&${路径字段名}=${encodeURIComponent(传输路径参数值) + TLS分片参数}&encryption=none&alpn=${encodeURIComponent(运行配置.ALPN)}#${encodeURIComponent(节点备注)}`;
-								}
-							}).filter(item => item !== null).join('\n');
-						} else { // 订阅转换
-							const 订阅转换URL = `${运行配置.订阅转换配置.SUBAPI}/sub?target=${订阅类型}&url=${encodeURIComponent(请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?target=mixed&token=' + 今日订阅转换后端专属TOKEN + '&cnIspCode=' + 识别运营商(传入请求) + (请求地址对象.searchParams.has('sub') && 请求地址对象.searchParams.get('sub') != '' ? `&sub=${请求地址对象.searchParams.get('sub')}` : ''))}&config=${encodeURIComponent(运行配置.订阅转换配置.SUBCONFIG)}&emoji=${运行配置.订阅转换配置.SUBEMOJI}&list=${运行配置.订阅转换配置.SUBLIST}&scv=${运行配置.跳过证书验证}&xudp=${运行配置.订阅转换配置.XUDP}&udp=${运行配置.订阅转换配置.UDP}&tls13=${运行配置.订阅转换配置.TLS13}&append_type=${运行配置.订阅转换配置.APPEND_TYPE}&sort=${运行配置.订阅转换配置.SORT}&expand=${运行配置.订阅转换配置.EXPAND}`;
-							try {
-								const 接收响应 = await fetch(订阅转换URL, { headers: { 'User-Agent': 'Subconverter for ' + 订阅类型 + ' edge' + 'tunnel (https://github.com/' + 特征码字典[1] + '/edge' + 'tunnel) Uid/0x' + 本机标识头 + ' Version/' + 数字版本号 } });
-								if (接收响应.ok) {
-									订阅内容 = await 接收响应.text();
-									if (请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')) 订阅内容 = 修补策略客户端订阅(订阅内容, 请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?token=' + 订阅TOKEN + '&surge', 运行配置);
-								} else return new Response('订阅转换后端异常：' + 接收响应.statusText, { status: 接收响应.status });
-							} catch (异常对象) {
-								return new Response('订阅转换后端异常：' + 异常对象.message, { status: 403 });
-							}
-						}
-
-						if (!小写客户端标识.includes('subconverter') && 用户客户端请求订阅) {
-							const 打乱后HOSTS = [...运行配置.HOSTS].sort(() => Math.random() - 0.5);
-							let 替换域名计数 = 0, 当前随机HOST = null;
-							订阅内容 = 订阅内容
-								.replace(/00000000-0000-4000-8000-000000000000/g, 运行配置.UUID)
-								.replace(/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAw/g, btoa(运行配置.UUID))
-								.replace(/example\.com/g, () => {
-									if (替换域名计数 % 2 === 0) {
-										const 原始host = 打乱后HOSTS[Math.floor(替换域名计数 / 2) % 打乱后HOSTS.length];
-										当前随机HOST = 替换星号为随机字符(原始host);
-									}
-									替换域名计数++;
-									return 当前随机HOST;
-								});
-						}
-
-						if (订阅类型 === 'mixed' && (!小写客户端标识.includes('mozilla') || 请求地址对象.searchParams.has('b64') || 请求地址对象.searchParams.has('base64'))) 订阅内容 = btoa(订阅内容);
-
-						if (订阅类型 === 'singbox') {
-							订阅内容 = await 修补通用客户端订阅(订阅内容, 运行配置);
-							响应头集合["content-type"] = 'application/json; charset=utf-8';
-						} else if (订阅类型 === 'clash') {
-							订阅内容 = 修补规则客户端订阅(订阅内容, 运行配置);
-							响应头集合["content-type"] = 'application/x-yaml; charset=utf-8';
-						}
-						return new Response(订阅内容, { status: 200, headers: 响应头集合 });
-					}
-				} else if (访问路径 === 'cdn-cgi/trace') {//面板登录页需要的网络位置探测文件
-					return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/cdn-cgi/trace', '/cdn-cgi/trace', 请求地址对象.search);
-				} else if (访问路径 === 'locations') {//反代locations列表
-					const 请求会话字段 = 传入请求.headers.get('Cookie') || '';
-					const 认证会话值 = 请求会话字段.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
-					if (认证会话值 && 认证会话值 == await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)) return fetch(new Request('https://speed.cloudflare.com/locations', { headers: { 'Referer': 'https://speed.cloudflare.com/' } }));
-				} else if (访问路径 === 'robots.txt') return new Response('User-agent: *\nDisallow: /', { status: 200, headers: { 'Content-Type': 'text/plain; charset=UTF-8' } });
-			} else if (!环境用户标识) return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/noKV/index.html', '/noKV').then(r => { const 报头集合 = new Headers(r.headers); 报头集合.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); 报头集合.set('Pragma', 'no-cache'); 报头集合.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers: 报头集合 }) });
-		}
-
-		if (是无效传输请求 && 传入请求.body && !传入请求.body.locked) {
-			try { void 传入请求.body.cancel().catch(() => { }); } catch (e) { }
-		}
-		if (!环境绑定.URL) return new Response(传入请求.method === 'HEAD' ? null : 'Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
-		let 伪装页URL = 环境绑定.URL;
-		if (伪装页URL && 伪装页URL !== 'nginx' && 伪装页URL !== '1101') {
-			伪装页URL = 伪装页URL.trim().replace(/\/$/, '');
-			if (!伪装页URL.match(/^https?:\/\//i)) 伪装页URL = 'https://' + 伪装页URL;
-			if (伪装页URL.toLowerCase().startsWith('http://')) 伪装页URL = 'https://' + 伪装页URL.substring(7);
-			try { const u = new URL(伪装页URL); 伪装页URL = u.protocol + '//' + u.host } catch (e) { 伪装页URL = 'nginx' }
-		}
-		if (伪装页URL === '1101') return new Response(await 生成备用错误页面(请求地址对象.host, 访问IP), { status: 200, headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
-		try {
-			// 无效传输只取公开首页，不把凭据、查询参数或已读取的请求体交给外部站点。
-			const 反代URL = new URL(伪装页URL), 新请求头 = new Headers(是无效传输请求 ? undefined : 传入请求.headers);
-			新请求头.set('Host', 反代URL.host);
-			新请求头.set('Referer', 反代URL.origin);
-			新请求头.set('Origin', 反代URL.origin);
-			if (!新请求头.has('User-Agent') && 请求客户端标识 && 请求客户端标识 !== 'null') 新请求头.set('User-Agent', 请求客户端标识);
-			const 反代响应 = await fetch(反代URL.origin + (是无效传输请求 ? '/' : 请求地址对象.pathname + 请求地址对象.search), { method: 是无效传输请求 ? 'GET' : 传入请求.method, headers: 新请求头, body: 是无效传输请求 ? null : 传入请求.body, cf: 传入请求.cf });
-			const 内容类型 = 反代响应.headers.get('content-type') || '';
-			// 只处理文本类型的响应
-			if (/text|javascript|json|xml/.test(内容类型)) {
-				const 响应内容 = (await 反代响应.text()).replaceAll(反代URL.host, 请求地址对象.host);
-				return new Response(响应内容, { status: 反代响应.status, headers: { ...Object.fromEntries(反代响应.headers), 'Cache-Control': 'no-store' } });
-			}
-			return 反代响应;
-		} catch (异常对象) { }
-		return new Response(await 生成默认欢迎页面(), { status: 200, headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+	let 请求URL文本 = 传入请求.url.replace(/%5[Cc]/g, '').replace(/\\/g, '');
+	const 请求URL锚点索引 = 请求URL文本.indexOf('#');
+	const 请求URL主体部分 = 请求URL锚点索引 === -1 ? 请求URL文本 : 请求URL文本.slice(0, 请求URL锚点索引);
+	if (!请求URL主体部分.includes('?') && /%3f/i.test(请求URL主体部分)) {
+		const 请求URL锚点部分 = 请求URL锚点索引 === -1 ? '' : 请求URL文本.slice(请求URL锚点索引);
+		请求URL文本 = 请求URL主体部分.replace(/%3f/i, '?') + 请求URL锚点部分;
 	}
+	const 请求地址对象 = new URL(请求URL文本);
+	const 请求客户端标识 = 传入请求.headers.get('User-Agent') || 'null';
+	const 是WebSocket = (传入请求.headers.get('Upgrade') || '').toLowerCase() === 'websocket';
+	const 管理员密码 = 环境绑定.ADMIN || 环境绑定.admin || 环境绑定.PASSWORD || 环境绑定.password || 环境绑定.pswd || 环境绑定.TOKEN || 环境绑定.KEY || 环境绑定.UUID || 环境绑定.uuid;
+	const 加密秘钥 = 环境绑定.KEY || '勿动此默认密钥，有需求请自行通过添加变量KEY进行修改';
+	const 环境用户标识 = 环境绑定.UUID || 环境绑定.uuid;
+	let 用户凭据标识;
+	if (环境用户标识 && 用户标识格式正则.test(环境用户标识)) 用户凭据标识 = 环境用户标识.toLowerCase();
+	else {
+		const 派生输入 = 管理员密码 + 加密秘钥;
+		if (用户标识派生缓存?.输入 === 派生输入) 用户凭据标识 = 用户标识派生缓存.标识;
+		else {
+			const 用户标识派生摘要 = await 计算双重摘要(派生输入);
+			用户凭据标识 = [用户标识派生摘要.slice(0, 8), 用户标识派生摘要.slice(8, 12), '4' + 用户标识派生摘要.slice(13, 16), '8' + 用户标识派生摘要.slice(17, 20), 用户标识派生摘要.slice(20)].join('-');
+			// 仅保留一份已完成的固定凭据结果，变量变化即重新派生，不跨请求复用异步任务。
+			用户标识派生缓存 = { 输入: 派生输入, 标识: 用户凭据标识 };
+		}
+	}
+	const 主机候选集合 = 环境绑定.HOST ? (await 整理成数组(环境绑定.HOST)).map(h => h.toLowerCase().replace(/^https?:\/\//, '').split('/')[0].split(':')[0]) : [请求地址对象.hostname];
+	const 首选主机 = 主机候选集合[0];
+	const 访问路径 = 请求地址对象.pathname.slice(1).toLowerCase();
+	调试日志打印 = ['1', 'true'].includes(环境绑定.DEBUG) || 调试日志打印;
+	预加载竞速拨号 = ['1', 'true'].includes(环境绑定.PRELOAD_RACE_DIAL) || 预加载竞速拨号;
+	反代并发拨号数 = Math.max(1, Number(环境绑定.PROXY_CONCURRENT_DIAL) || 反代并发拨号数);
+	TCP并发拨号数 = Math.max(1, Number(环境绑定.TCP_CONCURRENT_DIAL) || TCP并发拨号数);
+	if (!环境绑定.TCP_CONCURRENT_DIAL && TCP并发拨号数 !== 1 && 识别运营商(传入请求) === 'cmcc') TCP并发拨号数 = 1;
+	let 默认反代IP = (`${传入请求.cf.colo}.${特征码字典[0]}.${特征码字典[1]}SsSs.nEt`).toLowerCase(), 默认反代兜底 = true;
+	if (环境绑定.PROXYIP) {
+		const 备用出口集合 = await 整理成数组(环境绑定.PROXYIP);
+		默认反代IP = 备用出口集合[Math.floor(Math.random() * 备用出口集合.length)];
+		默认反代兜底 = false;
+	};
+	const 访问IP = 传入请求.headers.get('CF-Connecting-IP') || 传入请求.headers.get('True-Client-IP') || 传入请求.headers.get('X-Real-IP') || 传入请求.headers.get('X-Forwarded-For') || 传入请求.headers.get('Fly-Client-IP') || 传入请求.headers.get('X-Appengine-Remote-Addr') || 传入请求.headers.get('X-Cluster-Client-IP') || '未知IP';
+	const [本机标识头, 本机标识键] = 获取本机标识(用户凭据标识);
+	if (中转域名白名单缓存 === null) {
+		if (环境绑定.GO2SOCKS5) 中转域名白名单 = [...new Set(中转域名白名单.concat(await 整理成数组(环境绑定.GO2SOCKS5)))];
+		中转域名白名单缓存 = 中转域名白名单;
+	} else 中转域名白名单 = 中转域名白名单缓存;
+	// 版本、传输和面板互斥。传输请求不读取面板资源，也不初始化配置存储。
+	let 是无效传输请求 = false;
+	if (访问路径 === 'version') {// 版本信息接口
+		const 请求UUID = (请求地址对象.searchParams.get('uuid') || '').toLowerCase();
+		if (用户标识格式正则.test(请求UUID)) {
+			const 目标UUID = String(用户凭据标识).toLowerCase();
+			let 请求前8总和 = 0, 目标前8总和 = 0;
+			for (let i = 0; i < 8; i++) {
+				const 请求码 = 请求UUID.charCodeAt(i);
+				请求前8总和 += 请求码 <= 57 ? 请求码 - 48 : 请求码 - 87;
+				const 目标码 = 目标UUID.charCodeAt(i);
+				目标前8总和 += 目标码 <= 57 ? 目标码 - 48 : 目标码 - 87;
+			}
+			if (请求前8总和 === 目标前8总和 && 请求UUID.slice(-12) === 目标UUID.slice(-12)) return new Response(JSON.stringify({ Version: 数字版本号 }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+		}
+	} else if (管理员密码 && (是WebSocket || (传入请求.method === 'POST' && 访问路径 !== 'login' && !访问路径.startsWith('admin/')))) {
+		const 反代上下文 = await 反代参数获取(请求地址对象, 用户凭据标识, 默认反代IP, 默认反代兜底);
+		const 传输响应 = await 分发传输请求(传入请求, 请求地址对象, 用户凭据标识, 反代上下文, 是WebSocket, 本机标识头, 本机标识键);
+		if (传输响应) return 传输响应;
+		是无效传输请求 = true;
+	} else {
+		const 页面响应 = await 处理面板与订阅请求(传入请求, 环境绑定, 执行上下文, {
+			请求地址对象, 访问路径, 请求客户端标识, 首选主机, 访问IP, 本机标识头,
+			管理员密码, 加密秘钥, 环境用户标识, 用户凭据标识
+		});
+		if (页面响应) return 页面响应;
+	}
+	return 处理公开页面请求(传入请求, 环境绑定, 请求地址对象, 请求客户端标识, 访问IP, 是无效传输请求);
+}
+
+function 分发传输请求(传入请求, 请求地址对象, 用户凭据标识, 反代上下文, 是WebSocket, 本机标识头, 本机标识键) {
+	if (是WebSocket) {
+		输出调试信息(`[WebSocket] 命中请求: ${请求地址对象.pathname}${请求地址对象.search}`);
+		return 处理WS请求(传入请求, 用户凭据标识, 请求地址对象, 反代上下文);
+	}
+	const 内容类型值 = (传入请求.headers.get('content-type') || '').toLowerCase();
+	const 命中叉HTTP特征 = !!传入请求.headers.get(本机标识头) || !!请求地址对象.searchParams.get(本机标识键);
+	if (!命中叉HTTP特征 && 内容类型值.startsWith('application/grpc')) {
+		输出调试信息(`[gRPC] 命中请求: ${请求地址对象.pathname}${请求地址对象.search}`);
+		return 处理gRPC请求(传入请求, 用户凭据标识, 反代上下文);
+	}
+	输出调试信息(`[叉HTTP] 命中请求: ${请求地址对象.pathname}${请求地址对象.search}`);
+	return 处理叉HTTP请求(传入请求, 用户凭据标识, 反代上下文);
+}
+
+// 面板资源、认证、管理 API 与订阅保留原有同源路径，未匹配时交给公开页面处理。
+async function 处理面板与订阅请求(传入请求, 环境绑定, 执行上下文, 请求上下文) {
+	const { 请求地址对象, 访问路径, 请求客户端标识, 首选主机, 访问IP, 本机标识头,
+		管理员密码, 加密秘钥, 环境用户标识, 用户凭据标识 } = 请求上下文;
+	const 自定义管理页面地址 = String(环境绑定.EDT_PAGES_URL || '').trim().replace(/\/+$/, '');
+	const 管理页面地址 = 自定义管理页面地址 || 管理静态页面地址;
+	if (请求地址对象.protocol === 'http:') return Response.redirect(请求地址对象.href.replace(`http://${请求地址对象.hostname}`, `https://${请求地址对象.hostname}`), 301);
+	if (!管理员密码) return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/noADMIN/index.html', '/noADMIN').then(r => { const 报头集合 = new Headers(r.headers); 报头集合.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); 报头集合.set('Pragma', 'no-cache'); 报头集合.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers: 报头集合 }) });
+	环境绑定 = { ...环境绑定, KV: 获取配置存储(环境绑定) };
+	if (环境绑定.KV && typeof 环境绑定.KV.get === 'function') {
+		const 区分大小写访问路径 = 请求地址对象.pathname.slice(1);
+		if (区分大小写访问路径 === 加密秘钥 && 加密秘钥 !== '勿动此默认密钥，有需求请自行通过添加变量KEY进行修改') {//快速订阅
+			const 查询参数集合 = new URLSearchParams(请求地址对象.search);
+			查询参数集合.set('token', await 计算双重摘要(首选主机 + 用户凭据标识));
+			return new Response('重定向中...', { status: 302, headers: { 'Location': `/sub?${查询参数集合.toString()}` } });
+		} else if (访问路径 === 'login') {//处理登录页面和登录请求
+			const 请求会话字段 = 传入请求.headers.get('Cookie') || '';
+			const 认证会话值 = 请求会话字段.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
+			if (认证会话值 == await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)) return new Response('重定向中...', { status: 302, headers: { 'Location': '/admin' } });
+			if (传入请求.method === 'POST') {
+				const 表单文本 = await 传入请求.text();
+				const 查询参数集合 = new URLSearchParams(表单文本);
+				const 输入密码 = 查询参数集合.get('password');
+				if (输入密码 === (typeof 管理员密码 === 'string' ? 管理员密码.replace(/[\r\n]/g, '') : 管理员密码)) {
+					// 密码正确，设置cookie并返回成功标记
+					const 响应 = new Response(JSON.stringify({ success: true }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					响应.headers.set('Set-Cookie', `auth=${await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)}; Path=/; Max-Age=86400; HttpOnly; Secure; SameSite=Lax`);
+					return 响应;
+				}
+			}
+			return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/login/index.html', '/login');
+		} else if (访问路径 === 'admin' || 访问路径.startsWith('admin/')) {//验证cookie后响应管理页面
+			const 请求会话字段 = 传入请求.headers.get('Cookie') || '';
+			const 认证会话值 = 请求会话字段.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
+			// 没有cookie或cookie错误，跳转到/login页面
+			if (!认证会话值 || 认证会话值 !== await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)) return new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
+			if (访问路径 === 'admin/log.json') {// 读取日志内容
+				const 读取日志内容 = await 环境绑定.KV.get('log.json') || '[]';
+				return new Response(读取日志内容, { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+			} else if (区分大小写访问路径 === 'admin/getCloudflareUsage') {// 查询请求量
+				try {
+					const Usage_JSON = await 查询平台使用量(请求地址对象.searchParams.get('Email'), 请求地址对象.searchParams.get('GlobalAPIKey'), 请求地址对象.searchParams.get('AccountID'), 请求地址对象.searchParams.get('APIToken'));
+					return new Response(JSON.stringify(Usage_JSON, null, 2), { status: 200, headers: { 'Content-Type': 'application/json' } });
+				} catch (失败原因) {
+					const 错误响应内容 = { msg: '查询请求量失败，失败原因：' + 失败原因.message, error: 失败原因.message };
+					return new Response(JSON.stringify(错误响应内容, null, 2), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+				}
+			} else if (区分大小写访问路径 === 'admin/getADDAPI') {// 验证优选API
+				if (请求地址对象.searchParams.get('url')) {
+					const 待验证优选URL = 请求地址对象.searchParams.get('url');
+					try {
+						new URL(待验证优选URL);
+						const 请求优选API内容 = await 请求优选API([待验证优选URL], 请求地址对象.searchParams.get('port') || '443', 本机标识头);
+						let 优选API的IP = 请求优选API内容[0].length > 0 ? 请求优选API内容[0] : 请求优选API内容[1];
+						优选API的IP = 优选API的IP.map(item => item.replace(/#(.+)$/, (_, remark) => '#' + decodeURIComponent(remark)));
+						return new Response(JSON.stringify({ success: true, data: 优选API的IP }, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					} catch (失败原因) {
+						const 错误响应内容 = { msg: '验证优选API失败，失败原因：' + 失败原因.message, error: 失败原因.message };
+						return new Response(JSON.stringify(错误响应内容, null, 2), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+				}
+				return new Response(JSON.stringify({ success: false, data: [] }, null, 2), { status: 403, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+			} else if (访问路径 === 'admin/check') {// 代理检查
+				const 代理协议 = ['socks5', 'http', 'https', 'turn', 'sstp'].find(类型 => 请求地址对象.searchParams.has(类型)) || null;
+				if (!代理协议) return new Response(JSON.stringify({ error: '缺少代理参数' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+				const 代理参数 = 请求地址对象.searchParams.get(代理协议);
+				const 开始时刻 = Date.now();
+				let 检测代理响应;
+				try {
+					const 解析后检测账号 = await 获取SOCKS5账号(代理参数, 获取代理默认端口(代理协议));
+					const { username, password, hostname, port } = 解析后检测账号;
+					const 完整代理参数 = username && password ? `${username}:${password}@${hostname}:${port}` : `${hostname}:${port}`;
+					try {
+						const 检测主机 = 'cloudflare.com', 检测端口 = 443, 局部文本编码器 = new TextEncoder(), 局部文本解码器 = new TextDecoder();
+						const TCP连接 = 创建请求TCP连接器(传入请求);
+						let 字节流连接 = null, 加密字节流连接 = null;
+						try {
+							字节流连接 = 代理协议 === 'socks5'
+								? await 建立认证中转连接(检测主机, 检测端口, new Uint8Array(0), TCP连接, 解析后检测账号)
+								: 代理协议 === 'turn'
+									? await 建立中继出口连接(解析后检测账号, 检测主机, 检测端口, TCP连接)
+									: 代理协议 === 'sstp'
+										? await 建立封装流出口连接(解析后检测账号, 检测主机, 检测端口, TCP连接)
+										: (代理协议 === 'https' && 是数字主机地址(hostname)
+											? await 建立加密中转连接(检测主机, 检测端口, new Uint8Array(0), TCP连接, 解析后检测账号)
+											: await 建立隧道中转连接(检测主机, 检测端口, new Uint8Array(0), 代理协议 === 'https', TCP连接, 解析后检测账号));
+							if (!字节流连接) throw new Error('无法连接到代理服务器');
+							加密字节流连接 = new 安全层客户端(字节流连接, { serverName: 检测主机, insecure: true });
+							await 加密字节流连接.handshake();
+							await 加密字节流连接.write(局部文本编码器.encode(`GET /cdn-cgi/trace HTTP/1.1\r\nHost: ${检测主机}\r\nUser-Agent: Mozilla/5.0\r\nConnection: close\r\n\r\n`));
+							let 响应缓存字节 = new Uint8Array(0), 响应头结束索引 = -1, 响应正文长度 = null, 采用分块编码 = false;
+							const 最大响应字节 = 64 * 1024;
+							while (响应缓存字节.length < 最大响应字节) {
+								const value = await 加密字节流连接.read();
+								if (!value) break;
+								if (value.byteLength === 0) continue;
+								响应缓存字节 = 拼接字节数据(响应缓存字节, value);
+								if (响应头结束索引 === -1) {
+									const crlfcrlf = 响应缓存字节.findIndex((_, i) => i < 响应缓存字节.length - 3 && 响应缓存字节[i] === 0x0d && 响应缓存字节[i + 1] === 0x0a && 响应缓存字节[i + 2] === 0x0d && 响应缓存字节[i + 3] === 0x0a);
+									if (crlfcrlf !== -1) {
+										响应头结束索引 = crlfcrlf + 4;
+										const 报头集合 = 局部文本解码器.decode(响应缓存字节.slice(0, 响应头结束索引));
+										const 响应状态行 = 报头集合.split('\r\n')[0] || '';
+										const 响应状态匹配 = 响应状态行.match(/HTTP\/\d\.\d\s+(\d+)/);
+										const 响应状态码 = 响应状态匹配 ? parseInt(响应状态匹配[1], 10) : NaN;
+										if (!Number.isFinite(响应状态码) || 响应状态码 < 200 || 响应状态码 >= 300) throw new Error(`代理检测请求失败: ${响应状态行 || '无效响应'}`);
+										const 正文长度匹配 = 报头集合.match(/\r\nContent-Length:\s*(\d+)/i);
+										if (正文长度匹配) 响应正文长度 = parseInt(正文长度匹配[1], 10);
+										采用分块编码 = /\r\nTransfer-Encoding:\s*chunked/i.test(报头集合);
+									}
+								}
+								if (响应头结束索引 !== -1 && 响应正文长度 !== null && 响应缓存字节.length >= 响应头结束索引 + 响应正文长度) break;
+								if (响应头结束索引 !== -1 && 采用分块编码 && 局部文本解码器.decode(响应缓存字节).includes('\r\n0\r\n\r\n')) break;
+							}
+							if (响应头结束索引 === -1) throw new Error('代理检测响应头过长或无效');
+							const 接收响应 = 局部文本解码器.decode(响应缓存字节);
+							const ip = 接收响应.match(/(?:^|\n)ip=(.*)/)?.[1];
+							const loc = 接收响应.match(/(?:^|\n)loc=(.*)/)?.[1];
+							if (!ip || !loc) throw new Error('代理检测响应无效');
+							检测代理响应 = { success: true, proxy: 代理协议 + "://" + 完整代理参数, ip, loc, responseTime: Date.now() - 开始时刻 };
+						} finally {
+							try { 加密字节流连接 ? 加密字节流连接.close() : await 字节流连接?.close?.() } catch (e) { }
+						}
+					} catch (异常对象) {
+						检测代理响应 = { success: false, error: 异常对象.message, proxy: 代理协议 + "://" + 完整代理参数, responseTime: Date.now() - 开始时刻 };
+					}
+				} catch (失败原因) {
+					检测代理响应 = { success: false, error: 失败原因.message, proxy: 代理协议 + "://" + 代理参数, responseTime: Date.now() - 开始时刻 };
+				}
+				return new Response(JSON.stringify(检测代理响应, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+			}
+
+			let 运行配置 = await 读取config_JSON(环境绑定, 首选主机, 用户凭据标识, 请求客户端标识);
+
+			if (访问路径 === 'admin/init') {// 重置配置为默认值
+				try {
+					运行配置 = await 读取config_JSON(环境绑定, 首选主机, 用户凭据标识, 请求客户端标识, true);
+					执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Init_Config', 运行配置));
+					运行配置.init = '配置已重置为默认值';
+					return new Response(JSON.stringify(运行配置, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+				} catch (失败原因) {
+					if (失败原因?.存储接口错误) throw 失败原因;
+					const 错误响应内容 = { msg: '配置重置失败，失败原因：' + 失败原因.message, error: 失败原因.message };
+					return new Response(JSON.stringify(错误响应内容, null, 2), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+				}
+			} else if (传入请求.method === 'POST') {// 处理 KV 操作（POST 请求）
+				if (访问路径 === 'admin/config.json') { // 保存config.json配置
+					try {
+						const newConfig = await 传入请求.json();
+						// 验证配置完整性
+						if (!newConfig.UUID || !newConfig.HOST) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+
+						// 保存到 KV
+						await 环境绑定.KV.put('config.json', JSON.stringify(newConfig, null, 2));
+						执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Config', 运行配置));
+						return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					} catch (异常对象) {
+						if (异常对象?.存储接口错误) throw 异常对象;
+						console.error('保存配置失败:', 异常对象);
+						return new Response(JSON.stringify({ error: '保存配置失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+				} else if (访问路径 === 'admin/cf.json') { // 保存cf.json配置
+					try {
+						const newConfig = await 传入请求.json();
+						const CF_JSON = { Email: null, GlobalAPIKey: null, AccountID: null, APIToken: null, UsageAPI: null };
+						if (!newConfig.init || newConfig.init !== true) {
+							if (newConfig.Email && newConfig.GlobalAPIKey) {
+								CF_JSON.Email = newConfig.Email;
+								CF_JSON.GlobalAPIKey = newConfig.GlobalAPIKey;
+							} else if (newConfig.AccountID && newConfig.APIToken) {
+								CF_JSON.AccountID = newConfig.AccountID;
+								CF_JSON.APIToken = newConfig.APIToken;
+							} else if (newConfig.UsageAPI) {
+								CF_JSON.UsageAPI = newConfig.UsageAPI;
+							} else {
+								return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+							}
+						}
+
+						// 保存到 KV
+						await 环境绑定.KV.put('cf.json', JSON.stringify(CF_JSON, null, 2));
+						执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Config', 运行配置));
+						return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					} catch (异常对象) {
+						if (异常对象?.存储接口错误) throw 异常对象;
+						console.error('保存配置失败:', 异常对象);
+						return new Response(JSON.stringify({ error: '保存配置失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+				} else if (访问路径 === 'admin/tg.json') { // 保存tg.json配置
+					try {
+						const newConfig = await 传入请求.json();
+						if (newConfig.init && newConfig.init === true) {
+							const TG_JSON = { BotToken: null, ChatID: null };
+							await 环境绑定.KV.put('tg.json', JSON.stringify(TG_JSON, null, 2));
+						} else {
+							if (!newConfig.BotToken || !newConfig.ChatID) return new Response(JSON.stringify({ error: '配置不完整' }), { status: 400, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+							await 环境绑定.KV.put('tg.json', JSON.stringify(newConfig, null, 2));
+						}
+						执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Config', 运行配置));
+						return new Response(JSON.stringify({ success: true, message: '配置已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					} catch (异常对象) {
+						if (异常对象?.存储接口错误) throw 异常对象;
+						console.error('保存配置失败:', 异常对象);
+						return new Response(JSON.stringify({ error: '保存配置失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+				} else if (区分大小写访问路径 === 'admin/ADD.txt') { // 保存自定义优选IP
+					try {
+						const customIPs = await 传入请求.text();
+						await 环境绑定.KV.put('ADD.txt', customIPs);// 保存到 KV
+						执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Save_Custom_IPs', 运行配置));
+						return new Response(JSON.stringify({ success: true, message: '自定义IP已保存' }), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					} catch (异常对象) {
+						if (异常对象?.存储接口错误) throw 异常对象;
+						console.error('保存自定义IP失败:', 异常对象);
+						return new Response(JSON.stringify({ error: '保存自定义IP失败: ' + 异常对象.message }), { status: 500, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+					}
+				} else return new Response(JSON.stringify({ error: '不支持的POST请求路径' }), { status: 404, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+			} else if (访问路径 === 'admin/config.json') {// 处理 admin/config.json 请求，返回JSON
+				return new Response(JSON.stringify(运行配置, null, 2), { status: 200, headers: { 'Content-Type': 'application/json' } });
+			} else if (区分大小写访问路径 === 'admin/ADD.txt') {// 处理 admin/ADD.txt 请求，返回本地优选IP
+				let 本地优选IP = await 环境绑定.KV.get('ADD.txt') || 'null';
+				if (本地优选IP == 'null') 本地优选IP = (await 生成随机IP(传入请求, 运行配置.优选订阅生成.本地IP库.随机数量, 运行配置.优选订阅生成.本地IP库.指定端口))[1];
+				return new Response(本地优选IP, { status: 200, headers: { 'Content-Type': 'text/plain;charset=utf-8', 'asn': 传入请求.cf.asn } });
+			} else if (访问路径 === 'admin/cf.json') {// CF配置文件
+				return new Response(JSON.stringify(传入请求.cf, null, 2), { status: 200, headers: { 'Content-Type': 'application/json;charset=utf-8' } });
+			}
+
+			执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Admin_Login', 运行配置));
+			return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/admin/index.html', '/admin', 请求地址对象.search);
+		} else if (访问路径 === 'logout' || 用户标识格式正则.test(访问路径)) {//清除cookie并跳转到登录页面
+			const 响应 = new Response('重定向中...', { status: 302, headers: { 'Location': '/login' } });
+			响应.headers.set('Set-Cookie', 'auth=; Path=/; Max-Age=0; HttpOnly');
+			return 响应;
+		} else if (访问路径 === 'sub') {
+			return 处理订阅请求(传入请求, 环境绑定, 执行上下文, 请求上下文);
+		} else if (访问路径 === 'cdn-cgi/trace') {//面板登录页需要的网络位置探测文件
+			return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/cdn-cgi/trace', '/cdn-cgi/trace', 请求地址对象.search);
+		} else if (访问路径 === 'locations') {//反代locations列表
+			const 请求会话字段 = 传入请求.headers.get('Cookie') || '';
+			const 认证会话值 = 请求会话字段.split(';').find(c => c.trim().startsWith('auth='))?.split('=')[1];
+			if (认证会话值 && 认证会话值 == await 计算双重摘要(请求客户端标识 + 加密秘钥 + 管理员密码)) return fetch(new Request('https://speed.cloudflare.com/locations', { headers: { 'Referer': 'https://speed.cloudflare.com/' } }));
+		} else if (访问路径 === 'robots.txt') return new Response('User-agent: *\nDisallow: /', { status: 200, headers: { 'Content-Type': 'text/plain; charset=UTF-8' } });
+	} else if (!环境用户标识) return 获取管理页面资源(传入请求, 环境绑定, 管理页面地址, '/noKV/index.html', '/noKV').then(r => { const 报头集合 = new Headers(r.headers); 报头集合.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); 报头集合.set('Pragma', 'no-cache'); 报头集合.set('Expires', '0'); return new Response(r.body, { status: 404, statusText: r.statusText, headers: 报头集合 }) });
+	return null;
+}
+
+async function 处理订阅请求(传入请求, 环境绑定, 执行上下文, {
+	请求地址对象, 请求客户端标识, 首选主机, 访问IP, 本机标识头, 用户凭据标识
+}) {
+	const 订阅TOKEN = await 计算双重摘要(首选主机 + 用户凭据标识), 作为优选订阅生成器 = ['1', 'true'].includes(环境绑定.BEST_SUB) && 请求地址对象.searchParams.get('host') === 'example.com' && 请求地址对象.searchParams.get('uuid') === '00000000-0000-4000-8000-000000000000' && 请求客户端标识.toLowerCase().includes('tunnel (https://github.com/' + 特征码字典[1] + '/edge');
+	const 请求TOKEN = 请求地址对象.searchParams.get('token');
+	const 用户客户端请求订阅 = 请求TOKEN === 订阅TOKEN;
+	const 当前日序号 = Math.floor(Date.now() / 86400000);
+	const 订阅转换后端TOKEN种子 = 编码带密钥文本(订阅TOKEN, 用户凭据标识);
+	const [今日订阅转换后端专属TOKEN, 昨日订阅转换后端专属TOKEN] = await Promise.all([
+		计算双重摘要(订阅转换后端TOKEN种子 + 当前日序号),
+		计算双重摘要(订阅转换后端TOKEN种子 + (当前日序号 - 1)),
+	]);
+	const 订阅转换后端请求订阅 = 请求TOKEN === 今日订阅转换后端专属TOKEN || 请求TOKEN === 昨日订阅转换后端专属TOKEN;
+	if (用户客户端请求订阅 || 订阅转换后端请求订阅 || 作为优选订阅生成器) {
+		const 运行配置 = await 读取config_JSON(环境绑定, 首选主机, 用户凭据标识, 请求客户端标识);
+		if (作为优选订阅生成器) 执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Get_Best_SUB', 运行配置, false));
+		else 执行上下文.waitUntil(请求日志记录(环境绑定, 传入请求, 访问IP, 'Get_SUB', 运行配置));
+		const 小写客户端标识 = 请求客户端标识.toLowerCase();
+		const 响应头集合 = {
+			"content-type": "text/plain; charset=utf-8",
+			"Profile-Update-Interval": 运行配置.优选订阅生成.SUBUpdateTime,
+			"Profile-web-page-url": 请求地址对象.protocol + '//' + 请求地址对象.host + '/admin',
+			"Cache-Control": "no-store",
+		};
+		const 家宽订阅请求 = ['home', 'vg', 'jk', '家宽'].includes((请求地址对象.searchParams.get('target') || '').trim().toLowerCase());
+		if (家宽订阅请求) {
+			if (运行配置.订阅转换配置.免费家宽 !== true) {
+				return new Response('免费家宽链式未启用，请先在管理后台的「订阅转换配置」中开启。', {
+					status: 403,
+					headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+				});
+			}
+			try {
+				const 家宽订阅内容 = await 生成免费家宽订阅(运行配置, 请求地址对象.hostname);
+				响应头集合['content-type'] = 'application/x-yaml; charset=utf-8';
+				if (!小写客户端标识.includes('mozilla')) 响应头集合['Content-Disposition'] = `attachment; filename*=utf-8''${encodeURIComponent(运行配置.优选订阅生成.SUBNAME + '-home')}.yaml`;
+				return new Response(家宽订阅内容, { status: 200, headers: 响应头集合 });
+			} catch (异常对象) {
+				console.error('[免费家宽] 生成订阅失败:', 异常对象?.message || 异常对象);
+				return new Response('免费家宽节点暂时拉取失败：' + (异常对象?.message || 异常对象) + '\n请稍后重试，客户端会继续保留上一份订阅。', {
+					status: 503,
+					headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }
+				});
+			}
+		}
+		if (运行配置.CF.Usage.success) {
+			const 页面请求统计 = 运行配置.CF.Usage.pages;
+			const 脚本请求统计 = 运行配置.CF.Usage.workers;
+			const total = Number.isFinite(运行配置.CF.Usage.max) ? (运行配置.CF.Usage.max / 1000) * 1024 : 1024 * 100;
+			响应头集合["Subscription-Userinfo"] = `upload=${页面请求统计}; download=${脚本请求统计}; total=${total}; expire=4102329600`; // 2099-12-31 到期时间
+		}
+		const 来自订阅转换服务 = 请求地址对象.searchParams.has('b64') || 请求地址对象.searchParams.has('base64') || 传入请求.headers.get('subconverter-request') || 传入请求.headers.get('subconverter-version') || 小写客户端标识.includes('subconverter') || 小写客户端标识.includes(('CF-Workers-SUB').toLowerCase()) || 作为优选订阅生成器;
+		const 订阅类型 = 来自订阅转换服务
+			? 'mixed'
+			: 请求地址对象.searchParams.has('target')
+				? 请求地址对象.searchParams.get('target')
+				: 请求地址对象.searchParams.has('clash') || 小写客户端标识.includes('clash') || 小写客户端标识.includes('meta') || 小写客户端标识.includes('mihomo')
+					? 'clash'
+					: 请求地址对象.searchParams.has('sb') || 请求地址对象.searchParams.has('singbox') || 小写客户端标识.includes('singbox') || 小写客户端标识.includes('sing-box')
+						? 'singbox'
+						: 请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')
+							? 'surge&ver=4'
+							: 请求地址对象.searchParams.has('quanx') || 小写客户端标识.includes('quantumult')
+								? 'quanx'
+								: 请求地址对象.searchParams.has('loon') || 小写客户端标识.includes('loon')
+									? 'loon'
+									: 'mixed';
+
+		if (!小写客户端标识.includes('mozilla')) 响应头集合["Content-Disposition"] = `attachment; filename*=utf-8''${encodeURIComponent(运行配置.优选订阅生成.SUBNAME)}`;
+		const 协议类型 = ((请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')) && 运行配置.协议类型 !== 'ss') ? 'tro' + 'jan' : 运行配置.协议类型;
+		let 订阅内容 = '';
+		if (订阅类型 === 'mixed') {
+			const TLS分片参数 = 运行配置.TLS分片 == 'Shadowrocket' ? `&fragment=${encodeURIComponent('1,40-60,30-50,tlshello')}` : 运行配置.TLS分片 == 'Happ' ? `&fragment=${encodeURIComponent('3,1,tlshello')}` : '';
+			let 完整优选IP = [], 其他节点LINK = '', 反代IP池 = [];
+
+			if (!请求地址对象.searchParams.has('sub') && 运行配置.优选订阅生成.local) { // 本地生成订阅
+				const 完整优选列表 = 运行配置.优选订阅生成.本地IP库.随机IP ? (
+					await 生成随机IP(传入请求, 运行配置.优选订阅生成.本地IP库.随机数量, 运行配置.优选订阅生成.本地IP库.指定端口)
+				)[0] : await 环境绑定.KV.get('ADD.txt') ? await 整理成数组(await 环境绑定.KV.get('ADD.txt')) : (
+					await 生成随机IP(传入请求, 运行配置.优选订阅生成.本地IP库.随机数量, 运行配置.优选订阅生成.本地IP库.指定端口)
+				)[0];
+				const 优选API = [], 优选IP = [], 其他节点 = [];
+				for (const 元素 of 完整优选列表) {
+					if (元素.toLowerCase().startsWith('sub://')) {
+						优选API.push(元素);
+					} else {
+						const 备注位置 = 元素.indexOf('#');
+						const 地址部分 = 备注位置 > -1 ? 元素.slice(0, 备注位置) : 元素;
+						const 备注部分 = 备注位置 > -1 ? 元素.slice(备注位置) : '';
+						const subMatch = 元素.match(/sub\s*=\s*([^\s&#]+)/i);
+						if (subMatch && subMatch[1].trim().includes('.')) {
+							const 优选IP作为反代IP = 元素.toLowerCase().includes('proxyip=true');
+							if (优选IP作为反代IP) 优选API.push('sub://' + subMatch[1].trim() + "?proxyip=true" + (元素.includes('#') ? ('#' + 元素.split('#')[1]) : ''));
+							else 优选API.push('sub://' + subMatch[1].trim() + (元素.includes('#') ? ('#' + 元素.split('#')[1]) : ''));
+						} else if (地址部分.toLowerCase().startsWith('https://')) {
+							优选API.push(元素);
+						} else if (地址部分.toLowerCase().includes('://')) {
+							if (元素.includes('#')) {
+								const 地址备注分离 = 元素.split('#');
+								其他节点.push(地址备注分离[0] + '#' + encodeURIComponent(decodeURIComponent(地址备注分离[1])));
+							} else 其他节点.push(元素);
+						} else {
+							if (地址部分.includes('*')) {
+								优选IP.push(替换星号为随机字符(地址部分) + 备注部分);
+							} else 优选IP.push(元素);
+						}
+					}
+				}
+				const 请求优选API内容 = await 请求优选API(优选API, '443', 本机标识头);
+				const 合并其他节点数组 = [...new Set(其他节点.concat(请求优选API内容[1]))];
+				其他节点LINK = 合并其他节点数组.length > 0 ? 合并其他节点数组.join('\n') + '\n' : '';
+				const 优选API的IP = 请求优选API内容[0];
+				反代IP池 = 请求优选API内容[3] || [];
+				完整优选IP = [...new Set(优选IP.concat(优选API的IP))];
+			} else { // 优选订阅生成器
+				let 优选订阅生成器HOST = 请求地址对象.searchParams.get('sub') || 运行配置.优选订阅生成.SUB;
+				const [优选生成器IP数组, 优选生成器其他节点] = await 获取优选订阅生成器数据(优选订阅生成器HOST, 本机标识头);
+				完整优选IP = 完整优选IP.concat(优选生成器IP数组);
+				其他节点LINK += 优选生成器其他节点;
+			}
+			const ECHLINK参数 = 运行配置.ECH ? `&ech=${encodeURIComponent((运行配置.ECHConfig.SNI ? 运行配置.ECHConfig.SNI + '+' : '') + 运行配置.ECHConfig.DNS)}` : '';
+			const isLoonOrSurge = 小写客户端标识.includes('loon') || 小写客户端标识.includes('surge');
+			const { type: 传输协议, 路径字段名, 域名字段名 } = 获取传输协议配置(运行配置);
+			订阅内容 = 其他节点LINK + 完整优选IP.map(原始地址 => {
+				// 统一正则: 匹配 域名/IPv4/IPv6地址 + 可选端口 + 可选备注
+				// 示例:
+				//   - 域名: hj.xmm1993.top:2096#备注 或 example.com
+				//   - IPv4: 166.0.188.128:443#Los Angeles 或 166.0.188.128
+				//   - IPv6: [2606:4700::]:443#CMCC 或 [2606:4700::]
+				const regex = /^(\[[\da-fA-F:]+\]|[\d.]+|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*)(?::(\d+))?(?:#(.+))?$/;
+				const match = 原始地址.match(regex);
+
+				let 节点地址, 节点端口 = "443", 节点备注;
+
+				if (match) {
+					节点地址 = match[1];  // IP地址或域名(可能带方括号)
+					节点端口 = match[2] ? match[2] : '443';  // 端口默认443，SS noTLS在生成链接时再映射
+					节点备注 = match[3] || 节点地址;  // 备注,默认为地址本身
+				} else {
+					// 不规范的格式，跳过处理返回null
+					console.warn(`[订阅内容] 不规范的IP格式已忽略: ${原始地址}`);
+					return null;
+				}
+
+				let 完整节点路径 = 运行配置.完整节点路径;
+
+				const 链式代理匹配 = 节点备注.match(/\$(socks5|http|https|turn|sstp):\/\/([^#\s]+)/i);
+				if (链式代理匹配) {
+					try {
+						const 代理协议 = 链式代理匹配[1].toLowerCase(), 代理参数 = 链式代理匹配[2];
+						const 链式代理数据 = { type: 代理协议, ...获取SOCKS5账号(代理参数, 获取代理默认端口(代理协议)) };
+						完整节点路径 = `/video/${编码带密钥文本(JSON.stringify(链式代理数据), 用户凭据标识) + (运行配置.启用0RTT ? '?ed=2560' : '')}`;
+						节点备注 = 节点备注.replace(链式代理匹配[0], '').trim() || 节点地址;
+					} catch (异常对象) {
+						console.warn(`[订阅内容] 链式代理解析失败，已忽略该指令: ${链式代理匹配[0]} (${异常对象 && 异常对象.message ? 异常对象.message : 异常对象})`);
+					}
+				} else if (反代IP池.length > 0) {
+					const 匹配到的反代IP = 反代IP池.find(p => p.includes(节点地址));
+					if (匹配到的反代IP) 完整节点路径 = (`${运行配置.PATH}/proxyip=${匹配到的反代IP}`).replace(/\/\//g, '/') + (运行配置.启用0RTT ? '?ed=2560' : '');
+				}
+				if (isLoonOrSurge) 完整节点路径 = 完整节点路径.replace(/,/g, '%2C');
+
+				if (协议类型 === 'ss' && !作为优选订阅生成器) {
+					if (!运行配置.SS.TLS) {
+						const TLS端口 = [443, 2053, 2083, 2087, 2096, 8443];
+						const NOTLS端口 = [80, 2052, 2082, 2086, 2095, 8080];
+						节点端口 = String(NOTLS端口[TLS端口.indexOf(Number(节点端口))] ?? 节点端口);
+					}
+					完整节点路径 = (完整节点路径.includes('?') ? 完整节点路径.replace('?', '?enc=' + 运行配置.SS.加密方式 + '&') : (完整节点路径 + '?enc=' + 运行配置.SS.加密方式)).replace(/([=,])/g, '\\$1');
+					if (!来自订阅转换服务) 完整节点路径 = 完整节点路径 + ';mux=0';
+					return `${协议类型}://${btoa(运行配置.SS.加密方式 + ':00000000-0000-4000-8000-000000000000')}@${节点地址}:${节点端口}?plugin=v2${encodeURIComponent('ray-plugin;mode=websocket;host=example.com;path=' + (运行配置.随机路径 ? 随机路径(完整节点路径) : 完整节点路径) + (运行配置.SS.TLS ? ';tls' : '')) + ECHLINK参数 + TLS分片参数}#${encodeURIComponent(节点备注)}`;
+				} else {
+					const 传输路径参数值 = 获取传输路径参数值(运行配置, 完整节点路径, 作为优选订阅生成器);
+					return `${协议类型}://00000000-0000-4000-8000-000000000000@${节点地址}:${节点端口}?security=tls&type=${传输协议 + ECHLINK参数}&${域名字段名}=example.com&fp=${运行配置.Fingerprint}&sni=example.com&${路径字段名}=${encodeURIComponent(传输路径参数值) + TLS分片参数}&encryption=none&alpn=${encodeURIComponent(运行配置.ALPN)}#${encodeURIComponent(节点备注)}`;
+				}
+			}).filter(item => item !== null).join('\n');
+		} else { // 订阅转换
+			const 订阅转换URL = `${运行配置.订阅转换配置.SUBAPI}/sub?target=${订阅类型}&url=${encodeURIComponent(请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?target=mixed&token=' + 今日订阅转换后端专属TOKEN + '&cnIspCode=' + 识别运营商(传入请求) + (请求地址对象.searchParams.has('sub') && 请求地址对象.searchParams.get('sub') != '' ? `&sub=${请求地址对象.searchParams.get('sub')}` : ''))}&config=${encodeURIComponent(运行配置.订阅转换配置.SUBCONFIG)}&emoji=${运行配置.订阅转换配置.SUBEMOJI}&list=${运行配置.订阅转换配置.SUBLIST}&scv=${运行配置.跳过证书验证}&xudp=${运行配置.订阅转换配置.XUDP}&udp=${运行配置.订阅转换配置.UDP}&tls13=${运行配置.订阅转换配置.TLS13}&append_type=${运行配置.订阅转换配置.APPEND_TYPE}&sort=${运行配置.订阅转换配置.SORT}&expand=${运行配置.订阅转换配置.EXPAND}`;
+			try {
+				const 接收响应 = await fetch(订阅转换URL, { headers: { 'User-Agent': 'Subconverter for ' + 订阅类型 + ' edge' + 'tunnel (https://github.com/' + 特征码字典[1] + '/edge' + 'tunnel) Uid/0x' + 本机标识头 + ' Version/' + 数字版本号 } });
+				if (接收响应.ok) {
+					订阅内容 = await 接收响应.text();
+					if (请求地址对象.searchParams.has('surge') || 小写客户端标识.includes('surge')) 订阅内容 = 修补策略客户端订阅(订阅内容, 请求地址对象.protocol + '//' + 请求地址对象.host + '/sub?token=' + 订阅TOKEN + '&surge', 运行配置);
+				} else return new Response('订阅转换后端异常：' + 接收响应.statusText, { status: 接收响应.status });
+			} catch (异常对象) {
+				return new Response('订阅转换后端异常：' + 异常对象.message, { status: 403 });
+			}
+		}
+
+		if (!小写客户端标识.includes('subconverter') && 用户客户端请求订阅) {
+			const 打乱后HOSTS = [...运行配置.HOSTS].sort(() => Math.random() - 0.5);
+			let 替换域名计数 = 0, 当前随机HOST = null;
+			订阅内容 = 订阅内容
+				.replace(/00000000-0000-4000-8000-000000000000/g, 运行配置.UUID)
+				.replace(/MDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMDAw/g, btoa(运行配置.UUID))
+				.replace(/example\.com/g, () => {
+					if (替换域名计数 % 2 === 0) {
+						const 原始host = 打乱后HOSTS[Math.floor(替换域名计数 / 2) % 打乱后HOSTS.length];
+						当前随机HOST = 替换星号为随机字符(原始host);
+					}
+					替换域名计数++;
+					return 当前随机HOST;
+				});
+		}
+
+		if (订阅类型 === 'mixed' && (!小写客户端标识.includes('mozilla') || 请求地址对象.searchParams.has('b64') || 请求地址对象.searchParams.has('base64'))) 订阅内容 = btoa(订阅内容);
+
+		if (订阅类型 === 'singbox') {
+			订阅内容 = await 修补通用客户端订阅(订阅内容, 运行配置);
+			响应头集合["content-type"] = 'application/json; charset=utf-8';
+		} else if (订阅类型 === 'clash') {
+			订阅内容 = 修补规则客户端订阅(订阅内容, 运行配置);
+			响应头集合["content-type"] = 'application/x-yaml; charset=utf-8';
+		}
+		return new Response(订阅内容, { status: 200, headers: 响应头集合 });
+	}
+	return null;
+}
+
+async function 处理公开页面请求(传入请求, 环境绑定, 请求地址对象, 请求客户端标识, 访问IP, 是无效传输请求) {
+	if (是无效传输请求 && 传入请求.body && !传入请求.body.locked) {
+		try { void 传入请求.body.cancel().catch(() => { }); } catch (e) { }
+	}
+	if (!环境绑定.URL) return new Response(传入请求.method === 'HEAD' ? null : 'Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+	let 伪装页URL = 环境绑定.URL;
+	if (伪装页URL && 伪装页URL !== 'nginx' && 伪装页URL !== '1101') {
+		伪装页URL = 伪装页URL.trim().replace(/\/$/, '');
+		if (!伪装页URL.match(/^https?:\/\//i)) 伪装页URL = 'https://' + 伪装页URL;
+		if (伪装页URL.toLowerCase().startsWith('http://')) 伪装页URL = 'https://' + 伪装页URL.substring(7);
+		try { const u = new URL(伪装页URL); 伪装页URL = u.protocol + '//' + u.host } catch (e) { 伪装页URL = 'nginx' }
+	}
+	if (伪装页URL === '1101') return new Response(await 生成备用错误页面(请求地址对象.host, 访问IP), { status: 200, headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+	try {
+		// 无效传输只取公开首页，不把凭据、查询参数或已读取的请求体交给外部站点。
+		const 反代URL = new URL(伪装页URL), 新请求头 = new Headers(是无效传输请求 ? undefined : 传入请求.headers);
+		新请求头.set('Host', 反代URL.host);
+		新请求头.set('Referer', 反代URL.origin);
+		新请求头.set('Origin', 反代URL.origin);
+		if (!新请求头.has('User-Agent') && 请求客户端标识 && 请求客户端标识 !== 'null') 新请求头.set('User-Agent', 请求客户端标识);
+		const 反代响应 = await fetch(反代URL.origin + (是无效传输请求 ? '/' : 请求地址对象.pathname + 请求地址对象.search), { method: 是无效传输请求 ? 'GET' : 传入请求.method, headers: 新请求头, body: 是无效传输请求 ? null : 传入请求.body, cf: 传入请求.cf });
+		const 内容类型 = 反代响应.headers.get('content-type') || '';
+		// 只处理文本类型的响应
+		if (/text|javascript|json|xml/.test(内容类型)) {
+			const 响应内容 = (await 反代响应.text()).replaceAll(反代URL.host, 请求地址对象.host);
+			return new Response(响应内容, { status: 反代响应.status, headers: { ...Object.fromEntries(反代响应.headers), 'Cache-Control': 'no-store' } });
+		}
+		return 反代响应;
+	} catch (异常对象) { }
+	return new Response(await 生成默认欢迎页面(), { status: 200, headers: { 'Content-Type': 'text/html; charset=UTF-8' } });
+}
+
 ///////////////////////////////////////////////////////////////////////叉HTTP传输数据///////////////////////////////////////////////
 const HPACKHuffman码长 = [
 	13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
@@ -805,7 +832,7 @@ async function 处理叉HTTP请求(传入请求, 目标用户凭据, 反代上�
 
 	try { reader.releaseLock() } catch (e) { }
 
-	const 远端连接容器 = { socket: null, connectingPromise: null, retryConnect: null, downlinkDrain: Promise.resolve() };
+	const 远端连接容器 = 创建远端连接容器();
 	const 任务终止控制器 = new AbortController();
 	let 已清理 = false;
 	const 清理 = (reason) => {
@@ -957,6 +984,10 @@ function 有效数据长度(data) {
 	return 0;
 }
 
+function 创建远端连接容器() {
+	return { socket: null, connectingPromise: null, retryConnect: null, downlinkDrain: Promise.resolve() };
+}
+
 function 失效TCP连接世代(远端连接容器) {
 	if (!远端连接容器) return;
 	远端连接容器.generation = (Number.isInteger(远端连接容器.generation) ? 远端连接容器.generation : 0) + 1;
@@ -964,7 +995,7 @@ function 失效TCP连接世代(远端连接容器) {
 	远端连接容器.socket = null;
 	远端连接容器.downlinkController = null;
 	远端连接容器.downlinkDrain = Promise.resolve();
-	try { 当前连接句柄?.close?.() } catch (e) { }
+	安静关闭TCP连接(当前连接句柄);
 }
 
 function 开始TCP连接世代(远端连接容器) {
@@ -982,7 +1013,7 @@ function 开始TCP连接世代(远端连接容器) {
 	// Installation awaits this promise; attach a handler immediately in case draining fails before dialing completes.
 	downlinkDrain.catch(() => { });
 	远端连接容器.downlinkDrain = downlinkDrain;
-	try { previousSocket?.close?.() } catch (e) { }
+	安静关闭TCP连接(previousSocket);
 	return { generation, downlinkDrain };
 }
 
@@ -1152,13 +1183,11 @@ async function 处理gRPC请求(传入请求, 目标用户凭据, 反代上下�
 	const reader = 传入请求.body.getReader();
 	let 首包已验证 = false, 完成首包校验;
 	const 首包校验任务 = new Promise(resolve => { 完成首包校验 = resolve; });
-	const 远端连接容器 = { socket: null, connectingPromise: null, retryConnect: null, downlinkDrain: Promise.resolve() };
+	const 远端连接容器 = 创建远端连接容器();
 	const 失效远端连接 = () => 失效TCP连接世代(远端连接容器);
 	let isDnsQuery = false;
 	const 木马UDP上下文 = { 缓存: new Uint8Array(0), 反代地址: 反代上下文.木马反代地址 };
 	let 判断是否是木马 = null;
-	let 当前写入Socket = null;
-	let 远端写入器 = null;
 	let GRPC上行写入队列 = null;
 	//log('[gRPC] 开始处理双向流');
 	const grpcHeaders = new Headers({
@@ -1259,44 +1288,14 @@ async function 处理gRPC请求(传入请求, 目标用户凭据, 反代上下�
 				已关闭 = true;
 				grpcBridge.readyState = WebSocket.CLOSED;
 				if (刷新定时器) clearTimeout(刷新定时器);
-				if (远端写入器) {
-					try { 远端写入器.releaseLock() } catch (e) { }
-					远端写入器 = null;
-				}
-				当前写入Socket = null;
+				释放远端写入器();
 				try { reader.releaseLock() } catch (e) { }
 				try { 木马UDP上下文.反代Socket?.close() } catch (e) { }
 				try { 局部流控制器.close() } catch (e) { }
 			};
 
-			const 释放远端写入器 = () => {
-				if (远端写入器) {
-					try { 远端写入器.releaseLock() } catch (e) { }
-					远端写入器 = null;
-				}
-				当前写入Socket = null;
-			};
-
-			const 上行写入队列 = GRPC上行写入队列 = 创建上行写入队列({
-				获取写入器: () => {
-					const 当前连接句柄 = 远端连接容器.socket;
-					if (!当前连接句柄) return null;
-					if (当前连接句柄 !== 当前写入Socket) {
-						释放远端写入器();
-						当前写入Socket = 当前连接句柄;
-						远端写入器 = 当前连接句柄.writable.getWriter();
-					}
-					return 远端写入器;
-				},
-				获取连接任务: () => 远端连接容器.connectingPromise,
-				释放写入器: 释放远端写入器,
-				重试连接: async () => {
-					if (typeof 远端连接容器.retryConnect !== 'function') throw new Error('retry unavailable');
-					await 远端连接容器.retryConnect();
-				},
-				关闭连接,
-				名称: 'gRPC上行'
-			});
+			const { 上行写入队列, 释放远端写入器 } = 创建TCP上行队列(远端连接容器, 关闭连接, 'gRPC上行');
+			GRPC上行写入队列 = 上行写入队列;
 
 			const 写入远端 = async (payload, allowRetry = true) => {
 				return 上行写入队列.写入并等待(payload, allowRetry);
@@ -1484,16 +1483,15 @@ async function 处理WS请求(传入请求, 目标用户凭据, 请求地址对�
 	try { (/** @type {any} */ (serverSock)).accept({ allowHalfOpen: true }) }
 	catch (_) { serverSock.accept() }
 	serverSock.binaryType = 'arraybuffer';
-	let 远端连接容器 = { socket: null, connectingPromise: null, retryConnect: null, downlinkDrain: Promise.resolve() };
+	const 远端连接容器 = 创建远端连接容器();
 	const 失效远端连接 = () => 失效TCP连接世代(远端连接容器);
 	let isDnsQuery = false;
 	let 判断是否是木马 = null;
 	const 木马UDP上下文 = { 缓存: new Uint8Array(0), 反代地址: 反代上下文.木马反代地址 };
-	let WS上行写入队列 = null;
 	let WS显式传输链 = Promise.resolve();
 	let WS显式传输停止接收 = false, WS显式传输失败 = false, WS显式传输收尾已入队 = false;
 	let WS显式队列字节 = 0, WS显式队列条目 = 0;
-	let 判断协议类型 = null, 当前写入Socket = null, 远端写入器 = null;
+	let 判断协议类型 = null;
 	let ss上下文 = null, ss初始化任务 = null;
 	let WS本地测速模式 = false, WS本地测速回包Socket = null;
 	let WS本地测速请求缓存 = new Uint8Array(0);
@@ -1542,34 +1540,9 @@ async function 处理WS请求(传入请求, 目标用户凭据, 请求地址对�
 		if (有效数据长度(首请求数据) > 0) await 处理WS本地测速数据(首请求数据);
 	};
 
-	const 释放远端写入器 = () => {
-		if (远端写入器) {
-			try { 远端写入器.releaseLock() } catch (e) { }
-			远端写入器 = null;
-		}
-		当前写入Socket = null;
-	};
-
-	const 上行写入队列 = WS上行写入队列 = 创建上行写入队列({
-		获取写入器: () => {
-			const 当前连接句柄 = 远端连接容器.socket;
-			if (!当前连接句柄) return null;
-			if (当前连接句柄 !== 当前写入Socket) {
-				释放远端写入器();
-				当前写入Socket = 当前连接句柄;
-				远端写入器 = 当前连接句柄.writable.getWriter();
-			}
-			return 远端写入器;
-		},
-		获取连接任务: () => 远端连接容器.connectingPromise,
-		释放写入器: 释放远端写入器,
-		重试连接: async () => {
-			if (typeof 远端连接容器.retryConnect !== 'function') throw new Error('retry unavailable');
-			await 远端连接容器.retryConnect();
-		},
-		关闭连接: 失败原因 => 处理WS显式传输错误(失败原因),
-		名称: 'WS上行'
-	});
+	const { 上行写入队列, 释放远端写入器 } = 创建TCP上行队列(
+		远端连接容器, 失败原因 => 处理WS显式传输错误(失败原因), 'WS上行'
+	);
 
 	const 写入远端 = async (chunk, allowRetry = true) => {
 		return 上行写入队列.写入(chunk, allowRetry);
@@ -2348,6 +2321,78 @@ async function SSAEAD解密(cryptoKey, nonceCounter, ciphertext) {
 	return new Uint8Array(pt);
 }
 
+function 安静关闭TCP连接(socket) {
+	try { socket?.close?.() } catch (e) { }
+}
+
+async function 打开TCP连接(TCP连接, { hostname, port }) {
+	const socket = TCP连接({ hostname, port });
+	try {
+		// 成功或失败都撤销超时定时器，无需等满一秒。
+		await 等待任务并限制时长(socket.opened, 1000, '连接超时');
+		return socket;
+	} catch (失败原因) {
+		安静关闭TCP连接(socket);
+		throw 失败原因;
+	}
+}
+
+async function 并发打开候选连接(TCP连接, 候选列表) {
+	if (候选列表.length === 1) {
+		const candidate = 候选列表[0];
+		return { socket: await 打开TCP连接(TCP连接, candidate), candidate };
+	}
+	const attempts = 候选列表.map(candidate =>
+		打开TCP连接(TCP连接, candidate).then(socket => ({ socket, candidate }))
+	);
+	const winner = await Promise.any(attempts);
+	// 其它任务可能还在等待连接建立；各自完成时释放，不能阻塞已选中的连接。
+	for (const attempt of attempts) {
+		attempt.then(({ socket }) => {
+			if (socket !== winner.socket) 安静关闭TCP连接(socket);
+		}).catch(() => { });
+	}
+	return winner;
+}
+
+async function 写入TCP首包(远端连接句柄, data) {
+	if (有效数据长度(data) <= 0) return;
+	const writer = 远端连接句柄.writable.getWriter();
+	try { await writer.write(数据转Uint8Array(data)) }
+	finally { try { writer.releaseLock() } catch (e) { } }
+}
+
+async function 构建预加载竞速候选列表(address, port) {
+	if (!预加载竞速拨号 || 是数字主机地址(address)) return null;
+	输出调试信息(`[TCP直连] 预加载竞速拨号开启，开始并发查询 ${address} 的 A/AAAA 记录`);
+	const [aRecords, aaaaRecords] = await Promise.all([
+		DoH查询(address, 'A'),
+		DoH查询(address, 'AAAA')
+	]);
+	const ipv4List = [...new Set(aRecords.flatMap(r => {
+		const data = r.data;
+		return r.type === 1 && typeof data === 'string' && 是四段地址(data) ? [data] : [];
+	}))];
+	const ipv6List = [...new Set(aaaaRecords.flatMap(r => {
+		const data = r.data;
+		return r.type === 28 && typeof data === 'string' && 是数字主机地址(data) ? [data] : [];
+	}))];
+	const 拨号上限 = Math.max(1, TCP并发拨号数 | 0);
+	const ipList = ipv4List.length >= 拨号上限
+		? ipv4List.slice(0, 拨号上限)
+		: ipv4List.concat(ipv6List.slice(0, 拨号上限 - ipv4List.length));
+	const 使用记录类型 = ipv4List.length > 0
+		? (ipList.length > ipv4List.length ? 'A+AAAA' : 'A')
+		: 'AAAA';
+	if (ipList.length === 0) {
+		输出调试信息(`[TCP直连] ${address} 的 A/AAAA 未获得可用解析结果，预加载竞速不可用，回退到原始 hostname 直连。`);
+		return null;
+	}
+	const 选中IP列表 = ipList;
+	输出调试信息(`[TCP直连] ${address} A记录:${ipv4List.length} AAAA记录:${ipv6List.length}，使用${使用记录类型}记录，竞速拨号 ${选中IP列表.length}/${拨号上限}: ${选中IP列表.join(', ')}`);
+	return 选中IP列表.map((hostname, attempt) => ({ hostname, port, attempt, resolvedFrom: address }));
+}
+
 async function 转发字节流(首选主机, 目标端口数值, 原始字节内容, 消息连接句柄, 首包响应头, 远端连接容器, 目标用户凭据, 传入请求 = null, 反代上下文 = {}, 允许木马反代 = false, 木马反代首包数据 = null, 仅建立连接 = false) {
 	const ctx反代IP = 反代上下文.反代IP || '';
 	const ctx代理类型 = 反代上下文.代理类型 !== undefined ? 反代上下文.代理类型 : null;
@@ -2356,31 +2401,26 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 	const ctx反代兜底 = 反代上下文.反代兜底 !== undefined ? 反代上下文.反代兜底 : true;
 	let 反代数组索引 = 0;
 	输出调试信息(`[TCP转发] 目标: ${首选主机}:${目标端口数值} | 反代IP: ${ctx反代IP} | 反代兜底: ${ctx反代兜底 ? '是' : '否'} | 反代类型: ${ctx代理类型 || 'proxyip'} | 全局: ${ctx代理全局 ? '是' : '否'}`);
-	const 连接超时毫秒 = 1000;
 	let 已通过代理发送首包 = false;
 	const TCP连接 = 创建请求TCP连接器(传入请求);
 	const 使用木马反代 = 允许木马反代 && (反代上下文.木马反代地址 || null);
 	const 木马反代目标 = 使用木马反代 ? 反代上下文.木马反代地址 : null;
 	const 木马反代握手数据 = 使用木马反代 ? 提取木马反代握手数据(木马反代首包数据, 原始字节内容) : null;
-	let 待发送响应头 = 首包响应头;
-	const 取出响应头 = () => {
-		const header = 待发送响应头;
-		待发送响应头 = null;
-		return header;
-	};
+	// 重连后仍属于同一条消息流，首部只随第一次非空下行发送。
+	const 取出响应头 = 创建一次性响应头读取器(首包响应头);
 	if (!Number.isInteger(远端连接容器.generation)) 远端连接容器.generation = 0;
 
-	const 安装当前连接 = async (当前连接句柄, generation, downlinkDrain, 重连处理函数 = null) => {
+	const 安装当前连接 = async (当前连接句柄, { generation, downlinkDrain }, 重连处理函数 = null) => {
 		try { await downlinkDrain } catch (e) {
 			if (远端连接容器.downlinkDrain === downlinkDrain) 远端连接容器.downlinkDrain = Promise.resolve();
-			try { 当前连接句柄?.close?.() } catch (_) { }
+			安静关闭TCP连接(当前连接句柄);
 			if (远端连接容器.generation === generation) 安静关闭连接(消息连接句柄);
 			throw e;
 		}
 		if (远端连接容器.downlinkDrain === downlinkDrain) 远端连接容器.downlinkDrain = Promise.resolve();
 		const 连接仍有效 = () => 远端连接容器.generation === generation && 远端连接容器.socket === 当前连接句柄;
 		if (远端连接容器.generation !== generation || 消息连接句柄.readyState !== WebSocket.OPEN) {
-			try { 当前连接句柄?.close?.() } catch (e) { }
+			安静关闭TCP连接(当前连接句柄);
 			if (远端连接容器.generation === generation) 远端连接容器.socket = null;
 			throw new Error('connection superseded or client closed');
 		}
@@ -2389,90 +2429,11 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 		桥接下行数据流(当前连接句柄, 消息连接句柄, 取出响应头, 重连处理函数, 连接仍有效, 远端连接容器).catch(失败原因 => {
 			if (!连接仍有效()) return;
 			输出调试信息(`[TCP下行] 处理失败: ${失败原因?.message || 失败原因}`);
-			try { 当前连接句柄?.close?.() } catch (e) { }
+			安静关闭TCP连接(当前连接句柄);
 			安静关闭连接(消息连接句柄);
 		});
 		return true;
 	};
-
-	async function 等待连接建立(远端连接句柄, timeoutMs = 连接超时毫秒) {
-		await Promise.race([
-			远端连接句柄.opened,
-			new Promise((_, reject) => setTimeout(() => reject(new Error('连接超时')), timeoutMs))
-		]);
-	}
-
-	async function 打开TCP连接(address, port) {
-		const 远端连接句柄 = TCP连接({ hostname: address, port });
-		try {
-			await 等待连接建立(远端连接句柄);
-			return 远端连接句柄;
-		} catch (失败原因) {
-			try { 远端连接句柄?.close?.() } catch (e) { }
-			throw 失败原因;
-		}
-	}
-
-	async function 写入首包(远端连接句柄, data) {
-		if (有效数据长度(data) <= 0) return;
-		const writer = 远端连接句柄.writable.getWriter();
-		try { await writer.write(数据转Uint8Array(data)) }
-		finally { try { writer.releaseLock() } catch (e) { } }
-	}
-
-	async function 并发打开候选连接(候选列表) {
-		if (候选列表.length === 1) {
-			const 候选 = 候选列表[0];
-			return { socket: await 打开TCP连接(候选.hostname, 候选.port), candidate: 候选 };
-		}
-		const attempts = 候选列表.map(候选 => 打开TCP连接(候选.hostname, 候选.port).then(当前连接句柄 => ({ socket: 当前连接句柄, candidate: 候选 })));
-		let winner = null;
-		try {
-			winner = await Promise.any(attempts);
-			return winner;
-		} finally {
-			if (winner) {
-				for (const attempt of attempts) {
-					attempt.then(({ socket: 当前连接句柄 }) => {
-						if (当前连接句柄 !== winner.socket) {
-							try { 当前连接句柄?.close?.() } catch (e) { }
-						}
-					}).catch(() => { });
-				}
-			}
-		}
-	}
-
-	async function 构建预加载竞速候选列表(address, port) {
-		if (!预加载竞速拨号 || 是数字主机地址(address)) return null;
-		输出调试信息(`[TCP直连] 预加载竞速拨号开启，开始并发查询 ${address} 的 A/AAAA 记录`);
-		const [aRecords, aaaaRecords] = await Promise.all([
-			DoH查询(address, 'A'),
-			DoH查询(address, 'AAAA')
-		]);
-		const ipv4List = [...new Set(aRecords.flatMap(r => {
-			const data = r.data;
-			return r.type === 1 && typeof data === 'string' && 是四段地址(data) ? [data] : [];
-		}))];
-		const ipv6List = [...new Set(aaaaRecords.flatMap(r => {
-			const data = r.data;
-			return r.type === 28 && typeof data === 'string' && 是数字主机地址(data) ? [data] : [];
-		}))];
-		const 拨号上限 = Math.max(1, TCP并发拨号数 | 0);
-		const ipList = ipv4List.length >= 拨号上限
-			? ipv4List.slice(0, 拨号上限)
-			: ipv4List.concat(ipv6List.slice(0, 拨号上限 - ipv4List.length));
-		const 使用记录类型 = ipv4List.length > 0
-			? (ipList.length > ipv4List.length ? 'A+AAAA' : 'A')
-			: 'AAAA';
-		if (ipList.length === 0) {
-			输出调试信息(`[TCP直连] ${address} 的 A/AAAA 未获得可用解析结果，预加载竞速不可用，回退到原始 hostname 直连。`);
-			return null;
-		}
-		const 选中IP列表 = ipList;
-		输出调试信息(`[TCP直连] ${address} A记录:${ipv4List.length} AAAA记录:${ipv6List.length}，使用${使用记录类型}记录，竞速拨号 ${选中IP列表.length}/${拨号上限}: ${选中IP列表.join(', ')}`);
-		return 选中IP列表.map((hostname, attempt) => ({ hostname, port, attempt, resolvedFrom: address }));
-	}
 
 	async function 建立直出连接(address, port, data = null, 启用预加载 = false) {
 		const 预加载候选列表 = 启用预加载 ? await 构建预加载竞速候选列表(address, port) : null;
@@ -2482,16 +2443,16 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 			: `[TCP直连] 并发尝试 ${候选列表.length} 路: ${address}:${port}`);
 		let 当前连接句柄 = null;
 		try {
-			const 连接结果 = await 并发打开候选连接(候选列表);
+			const 连接结果 = await 并发打开候选连接(TCP连接, 候选列表);
 			当前连接句柄 = 连接结果.socket;
 			if (预加载候选列表) {
 				const winner = 连接结果.candidate;
 				输出调试信息(`[TCP直连] 预加载竞速结果: ${winner.hostname}:${winner.port} 胜出，源域名: ${winner.resolvedFrom || address}`);
 			}
-			await 写入首包(当前连接句柄, data);
+			await 写入TCP首包(当前连接句柄, data);
 			return 当前连接句柄;
 		} catch (失败原因) {
-			try { 当前连接句柄?.close?.() } catch (e) { }
+			安静关闭TCP连接(当前连接句柄);
 			if (预加载候选列表) 输出调试信息(`[TCP直连] 预加载竞速失败: ${失败原因.message || 失败原因}`);
 			throw 失败原因;
 		}
@@ -2507,18 +2468,18 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 					const [反代地址, 反代端口] = 所有反代数组[索引];
 					候选列表.push({ hostname: 反代地址, port: 反代端口, index: 索引 });
 				}
-				let 当前连接句柄 = null, candidate = null;
+				let 当前连接句柄 = null;
 				try {
 					输出调试信息(`[反代连接] 并发尝试 ${候选列表.length} 路: ${候选列表.map(候选 => `${候选.hostname}:${候选.port}`).join(', ')}`);
-					const 连接结果 = await 并发打开候选连接(候选列表);
+					const 连接结果 = await 并发打开候选连接(TCP连接, 候选列表);
 					当前连接句柄 = 连接结果.socket;
-					candidate = 连接结果.candidate;
-					await 写入首包(当前连接句柄, data);
+					const candidate = 连接结果.candidate;
+					await 写入TCP首包(当前连接句柄, data);
 					输出调试信息(`[反代连接] 成功连接到: ${candidate.hostname}:${candidate.port} (索引: ${candidate.index})`);
 					反代数组索引 = candidate.index;
 					return 当前连接句柄;
 				} catch (失败原因) {
-					try { 当前连接句柄?.close?.() } catch (e) { }
+					安静关闭TCP连接(当前连接句柄);
 					输出调试信息(`[反代连接] 本批连接失败: ${失败原因.message || 失败原因}`);
 				}
 			}
@@ -2535,7 +2496,7 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 			await 远端连接容器.connectingPromise;
 			return;
 		}
-		const { generation: 当前连接世代, downlinkDrain } = 开始TCP连接世代(远端连接容器);
+		const 世代连接 = 开始TCP连接世代(远端连接容器);
 
 		let 本次发送首包 = false, 本次首包数据 = null;
 		if (使用木马反代) {
@@ -2588,11 +2549,11 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 					const 所有反代数组 = await 解析地址端口(ctx反代IP, 首选主机, 目标用户凭据);
 					newSocket = await 建立备用出口连接(`${特征码字典[0]}.tp1.${特征码字典[2]}.xyz`, 1, 本次首包数据, 所有反代数组, ctx反代兜底);
 				}
-				await 安装当前连接(newSocket, 当前连接世代, downlinkDrain);
+				await 安装当前连接(newSocket, 世代连接);
 				if (本次发送首包) 已通过代理发送首包 = true;
 			} catch (失败原因) {
-				try { newSocket?.close?.() } catch (e) { }
-				if (远端连接容器.generation === 当前连接世代) {
+				安静关闭TCP连接(newSocket);
+				if (远端连接容器.generation === 世代连接.generation) {
 					远端连接容器.socket = null;
 					安静关闭连接(消息连接句柄);
 					throw 失败原因;
@@ -2627,7 +2588,7 @@ async function 转发字节流(首选主机, 目标端口数值, 原始字节内
 			const 世代连接 = 开始TCP连接世代(远端连接容器);
 			直连世代 = 世代连接.generation;
 			const 初始连接句柄 = await 建立直出连接(首选主机, 目标端口数值, 原始字节内容, true);
-			await 安装当前连接(初始连接句柄, 直连世代, 世代连接.downlinkDrain, async () => {
+			await 安装当前连接(初始连接句柄, 世代连接, async () => {
 				if (远端连接容器.generation !== 直连世代 || 远端连接容器.socket !== 初始连接句柄) return;
 				await 建立链式出口连接();
 			});
@@ -2861,6 +2822,38 @@ function 创建上行Grain合包流(目标字节 = 上行合包目标字节) {
 	};
 }
 
+// gRPC 等待写入完成，WS 只等待入队。两者共用每条连接独立的 writer，收尾顺序由调用方决定。
+function 创建TCP上行队列(远端连接容器, 关闭连接, 名称) {
+	let 当前写入Socket = null, 远端写入器 = null;
+	function 释放远端写入器() {
+		if (远端写入器) {
+			try { 远端写入器.releaseLock() } catch (e) { }
+			远端写入器 = null;
+		}
+		当前写入Socket = null;
+	}
+	const 上行写入队列 = 创建上行写入队列({
+		获取写入器() {
+			const socket = 远端连接容器.socket;
+			if (!socket) return null;
+			if (socket !== 当前写入Socket) {
+				释放远端写入器();
+				当前写入Socket = socket;
+				远端写入器 = socket.writable.getWriter();
+			}
+			return 远端写入器;
+		},
+		获取连接任务: () => 远端连接容器.connectingPromise,
+		释放写入器: 释放远端写入器,
+		async 重试连接() {
+			if (typeof 远端连接容器.retryConnect !== 'function') throw new Error('retry unavailable');
+			await 远端连接容器.retryConnect();
+		},
+		关闭连接, 名称
+	});
+	return { 上行写入队列, 释放远端写入器 };
+}
+
 function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 释放写入器, 重试连接, 关闭连接, 名称 = '上行队列' }) {
 	const grain = 创建Grain收纳器(上行合包目标字节);
 	let draining = false;
@@ -2883,13 +2876,12 @@ function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 
 		for (const resolve of resolvers) resolve();
 	};
 
-	const clear = (失败原因 = null) => {
-		const closeErr = 失败原因 || (closed ? new Error(`${名称}: queue closed`) : null);
-		if (closeErr) {
-			grain.清空(item => settleCompletions(item.completions, closeErr));
-			settleCompletions(activeCompletions, closeErr);
-			activeCompletions = null;
-		} else grain.清空();
+	const closeQueue = (失败原因) => {
+		closed = true;
+		const closeErr = 失败原因 || new Error(`${名称}: queue closed`);
+		grain.清空(item => item.completion?.reject(closeErr));
+		settleCompletions(activeCompletions, closeErr);
+		activeCompletions = null;
 		resolveIdle();
 	};
 
@@ -2898,9 +2890,10 @@ function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 
 		if (!packed) return null;
 		let allowRetry = true;
 		let completions = null;
+		// 每条写入至多有一个等待者。按入队顺序收集，避免每次 concat 复制之前整组回调。
 		for (const item of packed.items) {
 			allowRetry = allowRetry && item.allowRetry;
-			if (item.completions) completions = completions ? completions.concat(item.completions) : item.completions;
+			if (item.completion) (completions ||= []).push(item.completion);
 		}
 		return { chunk: packed.chunk, allowRetry, completions };
 	};
@@ -2917,11 +2910,10 @@ function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 
 		if (draining || closed) return;
 		draining = true;
 		try {
-			for (; ;) {
-				if (closed) break;
+			while (!closed) {
 				const item = bundle();
 				if (!item) break;
-				const completions = item.completions || null;
+				const completions = item.completions;
 				activeCompletions = completions;
 				try {
 					let writer = await 等待可用写入器();
@@ -2948,8 +2940,7 @@ function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 
 				}
 			}
 		} catch (失败原因) {
-			closed = true;
-			clear(失败原因);
+			closeQueue(失败原因);
 			输出调试信息(`[${名称}] 写入失败: ${失败原因?.message || 失败原因}`);
 			try { 关闭连接?.(失败原因) } catch (_) { }
 		} finally {
@@ -2969,20 +2960,17 @@ function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 
 		const nextBytes = grain.字节数 + chunk.byteLength;
 		const nextItems = grain.条目数 + 1;
 		if (nextBytes > 上行队列最大字节 || nextItems > 上行队列最大条目) {
-			closed = true;
 			const 失败原因 = Object.assign(new Error(`${名称}: upload queue overflow (${nextBytes}B/${nextItems})`), { isQueueOverflow: true });
-			clear(失败原因);
+			closeQueue(失败原因);
 			输出调试信息(`[${名称}] 队列超限，关闭连接`);
 			try { 关闭连接?.(失败原因) } catch (_) { }
 			throw 失败原因;
 		}
-		let completionPromise = null;
-		let completions = null;
-		if (waitForFlush) {
-			completions = [];
-			completionPromise = new Promise((resolve, reject) => completions.push({ resolve, reject }));
-		}
-		grain.收纳({ chunk, allowRetry, completions });
+		let completion = null;
+		const completionPromise = waitForFlush
+			? new Promise((resolve, reject) => { completion = { resolve, reject }; })
+			: null;
+		grain.收纳({ chunk, allowRetry, completion });
 		if (!draining) drain();
 		return waitForFlush ? completionPromise.then(() => true) : true;
 	};
@@ -2998,10 +2986,15 @@ function 创建上行写入队列({ 获取写入器, 获取连接任务 = null, 
 			if (!grain.字节数 && !draining) return;
 			await new Promise(resolve => idleResolvers.push(resolve));
 		},
-		清空() {
-			closed = true;
-			clear();
-		}
+		清空() { closeQueue(); }
+	};
+}
+
+function 创建一次性响应头读取器(header) {
+	return () => {
+		const value = header;
+		header = null;
+		return value;
 	};
 }
 
@@ -3009,12 +3002,7 @@ function 创建下行Grain发送器(消息双向连接, 首部数据 = null, isA
 	const packetCap = 下行Grain包字节;
 	const tailBytes = 下行Grain尾部阈值;
 	const grain = 创建Grain收纳器(packetCap, true);
-	let header = typeof 首部数据 === 'function' ? null : 首部数据;
-	const 获取响应头 = typeof 首部数据 === 'function' ? 首部数据 : () => {
-		const value = header;
-		header = null;
-		return value;
-	};
+	const 获取响应头 = typeof 首部数据 === 'function' ? 首部数据 : 创建一次性响应头读取器(首部数据);
 	let flushTimer = null;
 	let generation = 0;
 	let scheduledGeneration = 0;
@@ -3024,15 +3012,14 @@ function 创建下行Grain发送器(消息双向连接, 首部数据 = null, isA
 	let 强制排空 = false;
 	let 停止已开始 = false;
 	let 活动发送数 = 0;
-	let 活动直发数 = 0;
 	let 活动发送错误 = null;
 	let 活动发送等待者 = [];
 	const 等待活动发送完成 = () => {
-		if (!活动发送数 && !活动直发数) return Promise.resolve();
+		if (!活动发送数) return Promise.resolve();
 		return new Promise(resolve => 活动发送等待者.push(resolve));
 	};
 	const 标记发送完成 = () => {
-		if (活动发送数 || 活动直发数 || !活动发送等待者.length) return;
+		if (活动发送数 || !活动发送等待者.length) return;
 		const resolvers = 活动发送等待者;
 		活动发送等待者 = [];
 		for (const resolve of resolvers) resolve();
@@ -3074,10 +3061,16 @@ function 创建下行Grain发送器(消息双向连接, 首部数据 = null, isA
 		return merged;
 	};
 
-	const flush = async () => {
-		while (flushPromise) await flushPromise;
+	// 队列恰好还可容纳 tailBytes 时仍可等待下一块。
+	const 需要立即刷新 = () => packetCap - grain.字节数 < tailBytes;
+	const 取消刷新定时器 = () => {
 		if (flushTimer) clearTimeout(flushTimer);
 		flushTimer = null;
+	};
+
+	const flush = async () => {
+		while (flushPromise) await flushPromise;
+		取消刷新定时器();
 		waitRounds = 0;
 		if (!当前发送器有效()) {
 			grain.清空();
@@ -3102,102 +3095,79 @@ function 创建下行Grain发送器(消息双向连接, 首部数据 = null, isA
 		return flushPromise;
 	};
 
+	const 检查待发数据 = () => {
+		if (当前发送器有效()) return !grain.为空;
+		grain.清空();
+		return false;
+	};
+	const 定时刷新 = () => {
+		flushTimer = null;
+		if (!检查待发数据()) return;
+		if (!需要立即刷新() && waitRounds < 下行Grain最大等待轮次 &&
+			(generation !== scheduledGeneration || grain.字节数 < 下行Grain低水位字节)) {
+			waitRounds++;
+			scheduledGeneration = generation;
+			scheduleFlush();
+			return;
+		}
+		flush().catch(关闭活动连接);
+	};
 	const scheduleFlush = () => {
-		if (!当前发送器有效()) {
-			grain.清空();
-			return;
+		if (!检查待发数据() || flushTimer) return;
+		if (需要立即刷新()) flush().catch(关闭活动连接);
+		else flushTimer = setTimeout(定时刷新, 1);
+	};
+
+	// 直发与合包共享同一个在途计数。停止时必须等最后一次发送及其尾部处理完成。
+	const 发送数据 = async (data, 直接发送) => {
+		if (停止已开始 || !当前发送器有效()) return;
+		活动发送数++;
+		try {
+			const chunk = 数据转Uint8Array(data);
+			const totalBytes = chunk.byteLength;
+			if (!totalBytes) return;
+			if (直接发送) {
+				await 串行发送原始块(chunk);
+				return;
+			}
+			let offset = 0;
+			while (offset < totalBytes) {
+				const remaining = totalBytes - offset;
+				const length = Math.min(packetCap - grain.字节数, remaining);
+				if (!length) {
+					await flush();
+					continue;
+				}
+				const view = length === totalBytes ? chunk : chunk.subarray(offset, offset + length);
+				offset += length;
+				if (length === packetCap) {
+					await 串行发送原始块(view);
+					continue;
+				}
+				grain.收纳({ chunk: view });
+				generation++;
+				if (需要立即刷新()) await flush();
+				else scheduleFlush();
+			}
+		} catch (失败原因) {
+			活动发送错误 ||= 失败原因;
+			throw 失败原因;
+		} finally {
+			活动发送数--;
+			标记发送完成();
 		}
-		if (grain.为空 || flushTimer) return;
-		if (grain.字节数 >= packetCap || packetCap - grain.字节数 < tailBytes) {
-			flush().catch(关闭活动连接);
-			return;
-		}
-		flushTimer = setTimeout(() => {
-			flushTimer = null;
-			if (!当前发送器有效()) {
-				grain.清空();
-				return;
-			}
-			if (grain.为空) return;
-			if (grain.字节数 >= packetCap || packetCap - grain.字节数 < tailBytes) {
-				flush().catch(关闭活动连接);
-				return;
-			}
-			if (waitRounds < 下行Grain最大等待轮次 && (generation !== scheduledGeneration || grain.字节数 < 下行Grain低水位字节)) {
-				waitRounds++;
-				scheduledGeneration = generation;
-				scheduleFlush();
-				return;
-			}
-			flush().catch(关闭活动连接);
-		}, 1);
 	};
 
 	return {
-		async 直接发送(data) {
-			if (停止已开始 || !当前发送器有效()) return;
-			活动直发数++;
-			try {
-				const chunk = 数据转Uint8Array(data);
-				if (!chunk.byteLength) return;
-				await 串行发送原始块(chunk);
-			} catch (失败原因) {
-				活动发送错误 ||= 失败原因;
-				throw 失败原因;
-			} finally {
-				活动直发数--;
-				标记发送完成();
-			}
-		},
-		async 发送(data) {
-			if (停止已开始 || !当前发送器有效()) return;
-			活动发送数++;
-			try {
-				const chunk = 数据转Uint8Array(data);
-				if (!chunk.byteLength) return;
-				let offset = 0;
-				const totalBytes = chunk.byteLength;
-				while (offset < totalBytes) {
-					const remainingBytes = totalBytes - offset;
-					if (grain.为空 && remainingBytes >= packetCap) {
-						const 发送封装字节 = Math.min(packetCap, remainingBytes);
-						const view = offset || 发送封装字节 !== totalBytes ? chunk.subarray(offset, offset + 发送封装字节) : chunk;
-						await 串行发送原始块(view);
-						offset += 发送封装字节;
-						continue;
-					}
-					const copyBytes = Math.min(packetCap - grain.字节数, totalBytes - offset);
-					if (!copyBytes) {
-						await flush();
-						continue;
-					}
-					grain.收纳({ chunk: offset || copyBytes !== totalBytes ? chunk.subarray(offset, offset + copyBytes) : chunk });
-					offset += copyBytes;
-					generation++;
-					if (grain.字节数 >= packetCap || packetCap - grain.字节数 < tailBytes) await flush();
-					else scheduleFlush();
-				}
-			} catch (失败原因) {
-				活动发送错误 ||= 失败原因;
-				throw 失败原因;
-			} finally {
-				活动发送数--;
-				标记发送完成();
-			}
-		},
+		直接发送(data) { return 发送数据(data, true); },
+		发送(data) { return 发送数据(data, false); },
 		flush,
 		async 停止并刷新() {
-			if (停止已开始) {
-				await 等待活动发送完成();
-				while (directSendPromise) await directSendPromise;
-				检查活动发送错误();
-				await flush();
-				return;
+			if (!停止已开始) {
+				停止已开始 = true;
+				强制排空 = true;
+				取消刷新定时器();
 			}
-			停止已开始 = true;
-			强制排空 = true;
-			if (flushTimer) clearTimeout(flushTimer);
-			flushTimer = null;
 			await 等待活动发送完成();
 			while (directSendPromise) await directSendPromise;
 			检查活动发送错误();
@@ -3207,11 +3177,10 @@ function 创建下行Grain发送器(消息双向连接, 首部数据 = null, isA
 }
 
 async function 桥接下行数据流(远端数据连接, 消息双向连接, 首部数据, 重连处理函数, 检查当前连接 = null, 远端连接容器 = null) {
-	let header = 首部数据, hasData = false, reader, useBYOB = false, readError = null;
+	let hasData = false, reader, useBYOB = false, readError = null;
 	const BYOB单次读取上限 = 64 * 1024;
 	const 当前连接仍有效 = () => !检查当前连接 || 检查当前连接();
-	const 下行发送器 = 创建下行Grain发送器(消息双向连接, header, 当前连接仍有效);
-	header = null;
+	const 下行发送器 = 创建下行Grain发送器(消息双向连接, 首部数据, 当前连接仍有效);
 	const 下行控制器 = { 停止并刷新: () => 下行发送器.停止并刷新() };
 	if (远端连接容器) 远端连接容器.downlinkController = 下行控制器;
 	try { 远端数据连接.closed?.catch?.(() => { }) } catch (e) { }
@@ -3220,36 +3189,24 @@ async function 桥接下行数据流(远端数据连接, 消息双向连接, 首
 	catch (e) { reader = 远端数据连接.readable.getReader() }
 
 	try {
-		if (!useBYOB) {
-			while (true) {
-				const { done, value } = await reader.read();
-				if (!当前连接仍有效()) break;
-				if (done) break;
-				if (!value || value.byteLength === 0) continue;
-				hasData = true;
-				if (value.byteLength >= 下行Grain包字节) {
-					await 下行发送器.flush();
-					await 下行发送器.直接发送(value);
-				} else {
-					await 下行发送器.发送(value);
-				}
-			}
-		} else {
-			let readBuffer = new ArrayBuffer(BYOB单次读取上限);
-			while (true) {
-				const { done, value } = await reader.read(new Uint8Array(readBuffer, 0, BYOB单次读取上限));
-				if (!当前连接仍有效()) break;
-				if (done) break;
-				if (!value || value.byteLength === 0) continue;
-				hasData = true;
-				if (value.byteLength >= 下行Grain包字节) {
-					await 下行发送器.flush();
-					await 下行发送器.直接发送(value);
-					readBuffer = new ArrayBuffer(BYOB单次读取上限);
-				} else {
-					await 下行发送器.发送(value.slice());
-					readBuffer = value.buffer.byteLength >= BYOB单次读取上限 ? value.buffer : new ArrayBuffer(BYOB单次读取上限);
-				}
+		let readBuffer = useBYOB ? new ArrayBuffer(BYOB单次读取上限) : null;
+		while (true) {
+			const { done, value } = useBYOB
+				? await reader.read(new Uint8Array(readBuffer, 0, BYOB单次读取上限))
+				: await reader.read();
+			if (!当前连接仍有效() || done) break;
+			if (!value || value.byteLength === 0) continue;
+			hasData = true;
+			if (value.byteLength >= 下行Grain包字节) {
+				// 先发完已入队的尾部，大块不拆包，也不复用已经交给发送器的内存。
+				await 下行发送器.flush();
+				await 下行发送器.直接发送(value);
+				if (useBYOB) readBuffer = new ArrayBuffer(BYOB单次读取上限);
+			} else {
+				// 下一次 BYOB 读取会转移缓冲区，小块需要独立副本以等待合包。
+				await 下行发送器.发送(useBYOB ? value.slice() : value);
+				if (useBYOB) readBuffer = value.buffer.byteLength >= BYOB单次读取上限
+					? value.buffer : new ArrayBuffer(BYOB单次读取上限);
 			}
 		}
 		if (当前连接仍有效()) await 下行发送器.flush();
@@ -6075,6 +6032,8 @@ async function DoH查询(域名, 记录类型, DoH解析服务 = "https://cloudf
 }
 
 async function 读取config_JSON(环境绑定, hostname, 用户凭据标识, 请求客户端标识 = "Mozilla/5.0", 重置配置 = false) {
+	// 多次 KV 读取期间其它请求也会执行，配置只归当前请求所有。
+	let 运行配置;
 	const _p = 特征码字典[0];
 	const 首选主机 = hostname, Ali_DoH = "https://dns.alidns.com/dns-query", ECH_SNI = "cloudflare-ech.com", 占位符 = '{{IP:PORT}}', 初始化开始时间 = performance.now(), 默认配置JSON = {
 		TIME: new Date().toISOString(),
