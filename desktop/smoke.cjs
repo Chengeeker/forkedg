@@ -2,12 +2,15 @@
 'use strict';
 const {randomBytes} = require('node:crypto');
 const fs = require('node:fs/promises');
+const http = require('node:http');
+const {text: readText} = require('node:stream/consumers');
 const path = require('node:path');
 const os = require('node:os');
 const origin = 'https://desktop.forkedg.invalid';
 const host = 'node.example';
 const name = '示例站点';
 const address = '192.0.2.44:443#sample';
+const firstAddress = '192.0.2.43:443#before';
 const password = randomBytes(24).toString('hex');
 const screenshots = path.resolve(__dirname, '..', 'build', 'smoke');
 const executablePath = process.argv[2];
@@ -25,7 +28,7 @@ function check(ok) {
 async function capture(page, filename) {
   await page.screenshot({
     path: path.join(screenshots, filename + '.png'), animations: 'disabled', caret: 'hide',
-    mask: [page.locator('input[type=password]:visible, #nodeUUID:visible, #LinkURL:visible, #uuid:visible, ' +
+    mask: [page.locator('input:visible, textarea:visible, select:visible, #uuid:visible, ' +
       '#qrcodeContainer:visible, .network-info-content:visible, .toast:visible')],
     maskColor: '#dce1e8',
   });
@@ -55,7 +58,8 @@ async function open(userData, run) {
     await page.waitForURL(origin + '/desktop');
     page.on('dialog', dialog => dialog.dismiss().catch(() => {}));
     const trace = [];
-    const known = ['/login', '/admin', '/admin/config.json', '/desktop/state'];
+    const known = ['/login', '/admin', '/admin/config.json', '/desktop/state', '/desktop/subscriptions',
+      '/desktop/save-subscription'];
     page.on('response', response => {
       const target = new URL(response.url());
       if (target.origin === origin && known.includes(target.pathname)) {
@@ -128,7 +132,75 @@ async function settings(page, save) {
         (await (await api('ADD.txt')).text()) !== address) throw new Error('Missing saved settings');
     const identity = current.UUID + '/' + current.优选订阅生成.TOKEN;
     return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity)))).join('.');
-  }, {save, host, address});
+  }, {save, host, address: save ? firstAddress : address});
+}
+
+async function subscriptionLinks(page) {
+  step('verify client subscription URLs with phone sharing off');
+  await page.locator('#desktopShareToggle[aria-pressed="false"]').waitFor();
+  const links = {};
+  for (const [id, format] of [['base64Link', 'b64'], ['clashLink', 'clash'], ['singboxLink', 'sb']]) {
+    const field = page.locator('input#' + id + '[readonly]');
+    await field.waitFor({state: format === 'b64' ? 'attached' : 'visible'});
+    await page.waitForFunction(id => document.getElementById(id)?.value?.startsWith('http://'), id);
+    const value = await field.inputValue();
+    check(/^http:\/\/127\.0\.0\.1:13337\/sub\?token=[0-9a-f]{32}&(b64|clash|sb)$/.test(value));
+    check(value.endsWith('&' + format));
+    links[format] = value;
+    if (format !== 'b64') {
+      const copy = page.locator(`button[onclick="copySubscription('${id}')"]`);
+      check(await copy.isVisible() && await copy.isEnabled() && (await copy.innerText()).includes('复制订阅'));
+      check(!await page.locator(`button[onclick="showQRCode('${id}')"]`).isVisible());
+    }
+  }
+  return links;
+}
+
+// This is a separate client: no renderer session, cookies, redirects or external fetches.
+async function localSubscription(url, locked = false, format = 'b64') {
+  let response;
+  try {
+    response = await new Promise((resolve, reject) => {
+      const req = http.get(url, {agent: false, signal: AbortSignal.timeout(10000)}, resolve);
+      req.on('error', reject);
+    });
+  } catch (error) {
+    if (locked && error.code === 'ECONNREFUSED') return;
+    throw error;
+  }
+  const body = await readText(response);
+  if (locked) {
+    check(response.statusCode >= 400 && response.statusCode < 500 && !body.includes(host));
+    return;
+  }
+  check(response.statusCode === 200);
+  if (format === 'clash' || format === 'sb') {
+    check(body.includes(host) && body.includes(address.split(':')[0]) && !body.includes('desktop.forkedg.invalid'));
+    check(format === 'sb' ? Array.isArray(JSON.parse(body).outbounds) : body.includes('proxies:'));
+    return body;
+  }
+  const content = Buffer.from(body, 'base64').toString();
+  check(content.includes(host) && !content.includes('desktop.forkedg.invalid'));
+  return content;
+}
+
+async function editAddress(page) {
+  step('change the saved address through the panel without opening LAN access');
+  await page.reload({waitUntil: 'domcontentloaded'});
+  await page.waitForFunction(expected => {
+    const field = document.getElementById('customIPs');
+    return field && !field.disabled && field.value === expected;
+  }, firstAddress);
+  const field = page.locator('#customIPs');
+  await field.fill(address);
+  await field.blur();
+  const [saved] = await Promise.all([
+    page.waitForResponse(r => r.url() === origin + '/desktop/save-subscription' && r.request().method() === 'POST'),
+    page.locator('.toast-success').filter({hasText: '节点已保存'}).waitFor({state: 'attached'}),
+    page.locator('#saveSubBtn').click(),
+  ]);
+  check(saved.ok() && (await saved.json()).success === true);
+  await page.locator('#saveSubBtn:disabled').waitFor();
 }
 
 async function checkQR(page) {
@@ -172,7 +244,7 @@ async function download(app, button, filename) {
 }
 
 async function smoke(dir) {
-  let fingerprint;
+  let fingerprint, links;
   await open(dir, async (app, page) => {
     step('create a new local site with a generated UUID');
     await page.locator('#setup').waitFor();
@@ -183,13 +255,24 @@ async function smoke(dir) {
     await page.locator('#setup [name=secret]').fill(password);
     await page.locator('#save').click();
     await login(page, true);
+    links = await subscriptionLinks(page);
     await capture(page, '03-panel');
     await checkQR(page);
     step('save a deterministic, offline subscription fixture');
     fingerprint = await settings(page, true);
+    step('read the saved address using the local Base64 subscription URL');
+    check((await localSubscription(links.b64)).includes(firstAddress.split('#')[0]));
+    await editAddress(page);
+    step('refresh the original URL after saving and verify the old address is gone');
+    const updated = await localSubscription(links.b64);
+    check(updated.includes(address.split('#')[0]) && !updated.includes(firstAddress.split('#')[0]));
+    for (const format of ['clash','sb']) {
+      step('load the updated ' + format + ' profile through the packaged converter and subscription server');
+      await localSubscription(links[format], false, format);
+    }
     step('download the node list from the admin panel');
     const text = await download(app, page.locator('button[onclick*="nodes.txt"]'), path.join(dir, 'nodes.txt'));
-    check(text.includes(host) && text.includes('192.0.2.44:443') && !text.includes('desktop.forkedg.invalid'));
+    check(text.includes(host) && text.includes(address.split('#')[0]) && !text.includes('desktop.forkedg.invalid'));
     step('open desktop management and export the same content as Base64');
     await page.locator('a.desktop-manage').click();
     await page.waitForURL(origin + '/desktop');
@@ -206,8 +289,14 @@ async function smoke(dir) {
     await page.locator('#locked').waitFor();
     check(await page.locator('#title').textContent() === name);
     check(await page.locator('#panel').getAttribute('href') === '/login');
+    step('reject the previously issued subscription URL while locked');
+    await localSubscription(links.b64, true);
     await page.locator('#panel').click();
     await login(page, false);
+    const restored = await subscriptionLinks(page);
+    check(Object.keys(links).every(key => links[key] === restored[key]));
+    step('read the same URL again after unlocking');
+    check((await localSubscription(links.b64)).includes(address.split('#')[0]));
     step('verify persistent identity, settings and saved addresses');
     check(await settings(page, false) === fingerprint);
   });

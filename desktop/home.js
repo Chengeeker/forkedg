@@ -99,6 +99,7 @@ async function load() {
   byId('locked').hidden = state.unlocked;
   byId('unlocked').hidden = !state.unlocked;
   if (!state.unlocked) return;
+  byId('phoneSharing').hidden = !state.sharing;
   byId('host').textContent = state.host;
   byId('uuid').textContent = state.uuid.replace(/^(.{8}).*(.{4})$/, '$1-••••-••••-••••-••••••••$2');
   byId('update').elements.name.value = chosen.name;

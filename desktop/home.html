@@ -17,7 +17,7 @@
     <nav id="profiles"></nav>
     <button id="add" class="dashed">＋ 添加配置</button>
     <section class="tip"><div class="mark">✓</div><strong>电脑关机后也能连接</strong>
-      <p>手机导入节点或配置文件后，直接连接 Cloudflare。只有修改配置时，才需要在电脑上重新导出。</p>
+      <p>手机导入后会保留已下载的配置。更新时打开电脑，登录面板并开启手机订阅即可。</p>
     </section>
   </aside>
   <article>
@@ -54,8 +54,9 @@
           <div class="row"><code id="uuid"></code><button id="copy">复制 UUID</button></div>
         </div>
         <p>首次使用请确认云端的 UUID 与本机一致。桌面应用不会自动改写云端密钥。</p>
+        <p id="phoneSharing" hidden>手机订阅已开启。可在<a href="/admin">节点与订阅</a>中关闭，退出登录也会停止分享。</p>
         <h2>导出到手机</h2>
-        <p>在管理面板中扫码导入单个节点，或在这里保存完整文件。文件含有连接凭据，请妥善保管。</p>
+        <p>在<a href="/admin">管理面板</a>中复制 Clash、sing-box 订阅链接，或开启手机订阅并在同一局域网扫码。也可在这里保存完整文件。请妥善保管链接和文件。</p>
         <form class="row" id="export">
           <select aria-label="客户端格式" name="format">
             <option value="mixed">节点列表 · TXT</option><option value="b64">Base64 · TXT</option>

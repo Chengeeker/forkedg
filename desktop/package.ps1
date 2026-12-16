@@ -26,7 +26,8 @@ $files = @(
     'LICENSE','login/index.html','admin/index.html','cdn-cgi/trace',
     'shared/runtime.mjs','shared/network.mjs','panel/config.mjs','panel/worker.mjs','panel/subscriptions.mjs','panel/public.mjs',
     'desktop/backup.mjs','desktop/main.mjs','desktop/home.css','desktop/home.html','desktop/home.js','desktop/ui.mjs',
-    'desktop/platform.mjs','desktop/service.mjs','desktop/storage.mjs','desktop/converter/index.mjs','desktop/converter/rules.mjs',
+    'desktop/platform.mjs','desktop/service.mjs','desktop/storage.mjs','desktop/subscription-server.mjs','desktop/subscriptions.js',
+    'desktop/converter/index.mjs','desktop/converter/rules.mjs',
     'desktop/converter/README.md'
 )
 foreach ($f in $files) {
@@ -50,4 +51,9 @@ Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $dist 'LICENSE-forkedg'
 if (Test-Path -LiteralPath (Join-Path $app 'core')) { throw 'Desktop must not include the forwarding Worker' }
 if (Get-ChildItem -LiteralPath $dist -Recurse -File | Where-Object { $_.Name -match '\.sqlite|\.fkg$|\.clixml$|^\.env|^_worker\.js$' }) {
     throw 'Unexpected user data or Worker in desktop package'
+}
+# Allow a portable installation updated in place to be compared with the entire CI output.
+foreach ($item in Get-ChildItem -LiteralPath $dist -Recurse -File) {
+    $relative = [IO.Path]::GetRelativePath($dist, $item.FullName).Replace('\','/')
+    Write-Output ("[desktop sha256] {0} {1}" -f (Get-FileHash -LiteralPath $item.FullName).Hash, $relative)
 }

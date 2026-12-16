@@ -12,13 +12,44 @@ function section(html, from, until, content = '') {
   return html.slice(0, start) + content + html.slice(end);
 }
 
-const formats = {
-  subLink: ['节点列表 · TXT', 'target=mixed', 'nodes.txt'],
-  base64Link: ['Base64 · TXT', 'b64', 'base64.txt'],
-  clashLink: ['Clash · YAML', 'clash', 'clash.yaml'],
-  homeBroadbandLink: ['Clash 家宽 · YAML', 'target=home', 'home.yaml'],
-  singboxLink: ['SingBox · JSON', 'sb', 'singbox.json'],
-};
+const formats = [
+  ['subLink', '自适应订阅', 'target=mixed', 'nodes.txt'],
+  ['clashLink', 'Clash / Mihomo 订阅', 'clash', 'clash.yaml'],
+  ['singboxLink', 'sing-box 订阅', 'sb', 'singbox.json'],
+  ['base64Link', 'Base64 订阅', 'b64', 'base64.txt'],
+  ['homeBroadbandLink', 'Clash 家宽订阅', 'target=home', 'home.yaml'],
+];
+
+function subscriptionRow([id, title, query, filename]) {
+  const home = id === 'homeBroadbandLink';
+  return `<div class="form-group" ${home ? 'id="homeBroadbandLinkGroup" style="display:none"' : ''}>
+    <label for="${id}">${title}</label>
+    <div class="input-wrapper subscription-link-wrapper">
+      <input type="text" id="${id}" readonly title="${title}" placeholder="订阅地址暂不可用"
+        data-sub-suffix="${id === 'subLink' ? '' : '&amp;' + query}" onclick="this.select()">
+      <div class="btn-container">
+        <button type="button" class="btn btn-qrcode" data-phone-qr hidden onclick="showQRCode('${id}')">二维码</button>
+        <button type="button" class="btn btn-primary" data-copy-url disabled onclick="copySubscription('${id}')">复制订阅</button>
+        <button type="button" class="btn btn-secondary" onclick="desktopSubscription(this,'${query}','${filename}')">导出文件</button>
+        <button type="button" class="btn btn-secondary" onclick="desktopSubscription(this,'${query}')">复制 ${filename.split('.').pop().toUpperCase()}</button>
+      </div>
+    </div>
+    ${home ? '<small class="form-hint">仅支持 Mihomo / Clash Meta 1.19.25+，共享节点的稳定性和住宅属性不保证。</small>' : ''}
+  </div>`;
+}
+
+const subscriptionSection = `<div class="module-content">
+  <div class="desktop-share-options">
+    <select id="desktopNetwork" aria-label="手机所在的局域网" hidden></select>
+    <button type="button" id="desktopShareToggle" class="btn btn-primary" onclick="loadDesktopLinks(true)"
+      aria-pressed="false" disabled>开启手机订阅</button>
+    <button type="button" id="desktopLinkRefresh" class="btn btn-secondary" onclick="loadDesktopLinks()">刷新地址</button>
+  </div>
+  <p id="desktopLinkStatus" class="desktop-hint" role="status">正在读取本机订阅地址…</p>
+  <p class="desktop-hint">首次用「复制订阅」添加到客户端。以后保存节点后，在客户端更新订阅。手机分享使用明文 HTTP，仅在可信局域网开启，勿公开链接或二维码。</p>
+  ${formats.map(subscriptionRow).join('\n')}
+  <p class="desktop-hint">复制 YAML、JSON、TXT 或导出文件只会保存当前内容，更新时需要重新导入。</p>
+</div></div>`;
 
 // These functions run in the sandboxed renderer. They do not require Node.js or IPC.
 async function desktopSubscription(button, query, filename) {
@@ -82,12 +113,22 @@ const styles = `<style>
   .header { flex-wrap:wrap; gap:12px }
   .header-title { overflow-wrap:anywhere; min-width:0 }
   .header-buttons { flex-wrap:wrap; align-items:stretch }
-  .desktop-format { flex:1; font-size:14px; line-height:1.5; padding:8px 0 }
-  .desktop-hint { font-size:13px; line-height:1.65; margin:0 0 16px; color:#536072 }
-  html.dark-mode .desktop-hint { color:#cbd5e1 }
+  .desktop-hint { font-size:13px; line-height:1.65; margin:0 0 12px; color:var(--text-secondary,#536072) }
+  .desktop-share-options, #desktopSubscriptions .btn-container { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+  .desktop-share-options { margin:12px 0 8px }
+  .desktop-share-options select { flex:1; min-width:150px; max-width:100% }
+  #desktopSubscriptions [hidden] { display:none!important }
+  #desktopSubscriptions input { min-width:0; text-overflow:ellipsis }
+  #desktopSubscriptions .btn { white-space:nowrap }
+  #desktopSubscriptions .subscription-link-wrapper { flex-wrap:wrap }
+  #desktopSubscriptions .subscription-link-wrapper input { flex:1 1 260px }
+  #desktopSubscriptions { scroll-margin-top:18px }
+  #desktopSavedNote { margin:12px 0 0 }
+  #desktopSavedNote:empty { display:none }
+  #desktopJump { color:var(--primary-color,#c05621); cursor:pointer; font:inherit; background:none; border:0; text-decoration:underline }
   @media (max-width:768px) {
     .header-buttons .btn-mode-toggle { grid-column:auto }
-    .desktop-format { width:100%; padding:0 }
+    #desktopSubscriptions .btn-container .btn { min-width:85px }
   }
 </style>`;
 const manage = `<a class="btn btn-secondary desktop-manage" href="/desktop">
@@ -107,6 +148,7 @@ export function renderDesktopPage(html, page, {host} = {}) {
     <script src="/desktop/vendor/qrcode.min.js"></script>
     <link rel="stylesheet" href="/desktop/vendor/leaflet.css">
     <script src="/desktop/vendor/leaflet.js"></script>
+    <script src="/desktop/subscriptions.js"></script>
   `);
   html = section(html, 'function createJsonpRequest(', 'async function fetchIpInfoByIp(', createJsonpRequest.toString() + '\n');
   html = section(html, 'function launchLocalCfData()', 'function closeLocalOptimizeModal(', `
@@ -128,23 +170,31 @@ export function renderDesktopPage(html, page, {host} = {}) {
     .replace('安卓直接导入 Windows 配置好的订阅链接。', '安卓可导入桌面版导出的订阅文件。')
     .replace('安卓导入订阅链接即可。', '安卓可导入订阅文件。');
 
-  // The desktop origin is private to this window. Keep only the real node QR and copy buttons.
+  // Resolve client-facing URLs from the local listener, never from the virtual desktop origin.
   html = section(html, 'const token = currentConfig.优选订阅生成?.TOKEN;', 'syncHomeBroadbandOption();',
-    "document.getElementById('LinkURL').value = currentConfig.LINK;\n");
-  html = html.replace('📋 获取节点链接', '📋 节点与订阅文件')
-    .replace(/<div class="label-with-hint">\s*<label for="subLink">/, `
-      <p class="desktop-hint">订阅在本机生成。手机可扫描上方的单节点二维码，或导入下方导出的文件。配置变更后需要重新导入，请妥善保管文件。</p>
-      <div class="label-with-hint"><label for="subLink">`)
-    .replace('for="subLink">自适应订阅', 'for="subLink">节点列表');
-  for (const [id, [title, query, filename]] of Object.entries(formats)) {
-    html = section(html, `<input type="text" id="${id}"`, '</div>', `
-      <output class="desktop-format" id="${id}">${title}</output>
-      <div class="btn-container">
-        <button type="button" class="btn btn-qrcode" onclick="desktopSubscription(this,'${query}')">复制内容</button>
-        <button type="button" class="btn btn-primary" onclick="desktopSubscription(this,'${query}','${filename}')">导出文件</button>
-    `);
-  }
+    "document.getElementById('LinkURL').value = currentConfig.LINK;\nloadDesktopLinks();\n");
+  html = html.replace(/(<!-- 模块1: 订阅链接 -->\s*)<div class="module">/, '$1<div class="module" id="desktopSubscriptions">')
+    .replaceAll('获取节点链接', '节点与订阅')
+    .replace('shouldBeExpanded = isFirstVisit ? false', "shouldBeExpanded = isFirstVisit ? module.id === 'desktopSubscriptions'");
+  const begin = html.lastIndexOf('<div class="form-group">', html.indexOf('<label for="subLink">'));
+  const end = html.indexOf('<!-- 模块1.5:', begin);
+  if (begin < 0 || end < 0) throw new Error('桌面模板缺少订阅模块');
+  html = html.slice(0,begin) + subscriptionSection + html.slice(end);
   html = html.replace('function copySubscription(elementId)', () => desktopSubscription.toString() + '\nfunction copySubscription(elementId)');
+  html = html.replace("showToast('📋 已复制到剪贴板', 'success');", "showToast(elementId === 'LinkURL' ? '节点已复制' : '订阅链接已复制，请粘贴到客户端的订阅地址栏。', 'success');");
+  html = section(html, 'currentConfig.优选订阅生成 = { ...currentConfig.优选订阅生成, ...updates };',
+    'async function saveConfig()', `
+      const addresses = mode === 'custom' ? document.getElementById('customIPs').value : undefined;
+      await saveConfigToServer('sub', updates, addresses);
+    }
+  `);
+  html = section(html, 'async function saveConfigToServer(section)', 'function cancelEdit(section)');
+  html = html.replace('function markModified(section) {',
+    '$&\n desktopRevisions.set(section, (desktopRevisions.get(section) || 0) + 1);')
+    .replace('id="saveSubBtn">保存</button>', 'id="saveSubBtn">保存节点</button>')
+    .replace(/(id="saveSubBtn">保存节点<\/button>\s*<\/div>\s*<\/div>)/, `$1
+      <p id="desktopSavedNote" class="desktop-hint" role="status"></p>
+      <button type="button" id="desktopJump" onclick="desktopShowSubscriptions()">查看订阅链接与二维码</button>`);
 
   // Preserve the original setting on save for profile migration. Do not probe a web converter.
   html = section(html, '<label for="subAPI">', '<label for="subConfigSelect"', `

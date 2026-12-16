@@ -10,6 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {openStore} from './storage.mjs';
 import {createLocalConverter} from './converter/index.mjs';
 import {createDesktopService, origin} from './service.mjs';
+import {listLanAddresses, listenSubscriptions} from './subscription-server.mjs';
 
 const resource = name => fileURLToPath(new URL(name, import.meta.url));
 const endpoint = 'http://127.0.0.1:13336/';
@@ -82,6 +83,7 @@ async function start() {
   const converter = createLocalConverter({binaryDir:resource('./converter/bin/')});
   service = createDesktopService({
     store:db, converter,
+    subscriptions: {listen:listenSubscriptions, addresses:listLanAddresses},
     launchCFData: () => starting ??= openOptimizer().finally(() => { starting = null; }),
   });
   const isolated = session.fromPartition('forkedg-window', {cache:false});

@@ -8,7 +8,7 @@ const first = {name: '站点 A', host: 'alpha.example', uuid: '12345678-1234-412
 const second = {name: '站点 B', host: 'beta.example', uuid: '22345678-1234-4123-8123-123456789abc', admin: 'second test password'};
 const address = '192.0.2.22:443#sample';
 
-async function fixture(t, convert) {
+async function fixture(t, convert, subscriptions) {
   const {createDesktopService, origin} = await import('../desktop/service.mjs');
   const {openStore} = await import('../desktop/storage.mjs');
   const store = openStore(':memory:', {encrypt: text => Buffer.from(text), decrypt: bytes => bytes.toString()});
@@ -16,7 +16,7 @@ async function fixture(t, convert) {
   let time = 1000;
   const converter = convert && {convert, async close() {}};
   const launchCFData = t.mock.fn(async () => {});
-  const service = createDesktopService({store, converter, launchCFData, now: () => time});
+  const service = createDesktopService({store, converter, launchCFData, subscriptions, now: () => time});
   t.after(async () => {
     await service.close();
     assert.equal(external.mock.callCount(), 0, 'No profile or subscription should leave the local service');
@@ -263,4 +263,85 @@ test('missing converter fails locally while saved nodes remain exportable', asyn
   const sub = await save();
   await request(sub + '&clash', 502);
   assert.match(await (await request(sub)).text(), /192\.0\.2\.22:443/);
+});
+
+test('a stable URL refreshes from SQLite after saving addresses and cannot follow a profile switch', async t => {
+  const {listenSubscriptions} = await import('../desktop/subscription-server.mjs');
+  const formats = [];
+  const {post,request,login,save,config,store} = await fixture(t, async (target, source) => {
+    const format = new URL(target).searchParams.get('target');
+    formats.push(format);
+    const content = Buffer.from((await readSource(source)).text,'base64').toString();
+    assert.ok(content.includes('192.0.2.23'));
+    if (format === 'singbox') return Response.json({outbounds:[]});
+    return new Response('proxies: []\n');
+  }, {addresses:() => [], listen:opts => listenSubscriptions({...opts, port:0})});
+  await post('/desktop/create',first);
+  await request('/desktop/subscriptions',401);
+  await post('/desktop/save-subscription',{},401);
+  await login(first);
+  await save();
+  const {local,phone,id} = await (await request('/desktop/subscriptions')).json();
+  const cfg = await config();
+  assert.equal(phone,'');
+  assert.ok(local && !local.includes(first.uuid) && !local.includes(cfg.优选订阅生成.TOKEN));
+  assert.ok(Buffer.from((await readSource(local+'&b64')).text,'base64').toString().includes('192.0.2.22'));
+  const next = '192.0.2.23:443#new';
+  await post('/desktop/save-subscription',{config:cfg,addresses:' '},400);
+  await post('/desktop/save-subscription',{config:{...cfg,HOST:'other.example'},addresses:next},400);
+  assert.equal(store.exportKV(id)['ADD.txt'],address);
+  const saved = await post('/desktop/save-subscription',{config:cfg,addresses:next});
+  assert.equal((await saved.json()).success,true);
+  const mixed = Buffer.from((await readSource(local+'&b64')).text,'base64').toString();
+  assert.ok(mixed.includes('192.0.2.23') && !mixed.includes('192.0.2.22'));
+  assert.match((await readSource(local+'&clash')).text,/proxies:/);
+  assert.ok(Array.isArray(JSON.parse((await readSource(local+'&sb')).text).outbounds));
+  assert.deepEqual(formats,['clash','singbox']);
+  await post('/desktop/create',second);
+  await assert.rejects(readSource(local),{code:'ECONNREFUSED'});
+  await login(second);
+  const other = await (await request('/desktop/subscriptions')).json();
+  assert.notEqual(new URL(other.local).search,new URL(local).search);
+  const stale = new URL(local);
+  stale.port = new URL(other.local).port;
+  assert.equal((await readSource(stale)).status,404);
+});
+
+test('phone sharing requires an explicit private interface, survives saves, closes on lock and stays off at login', async t => {
+  const events = [];
+  const address = '192.168.1.70';
+  const listen = async ({address,token,generate}) => {
+    const item = {address, token, generate, closed:false};
+    events.push(item);
+    return {base:'http://'+address+':13337/sub?token='+token, async close(){ item.closed=true; }};
+  };
+  const {post,request,login,save,advance} = await fixture(t,null,{
+    listen, addresses:() => [{name:'test',address}],
+  });
+  await post('/desktop/create',first);
+  await login(first);
+  const view = async () => (await request('/desktop/subscriptions')).json();
+  const {local,id} = await view();
+  assert.deepEqual(events.map(item => item.address),['127.0.0.1']);
+  await post('/desktop/subscriptions',{id, address:'0.0.0.0'},400);
+  await post('/desktop/subscriptions',{id:'stale', address},409);
+  const toggle = async address => (await post('/desktop/subscriptions',{id,address})).json();
+  const {phone} = await toggle(address);
+  assert.notEqual(events[0].token,events[1].token);
+  await save();
+  assert.ok((await events[1].generate('b64')).ok);
+  assert.equal((await view()).phone,phone);
+  assert.equal((await toggle('')).phone,'');
+  assert.equal(events[1].closed,true);
+  assert.equal(events[0].closed,false);
+  assert.equal((await toggle(address)).phone,phone);
+  await request('/logout',302);
+  assert.ok(events.every(item => item.closed));
+  await login(first);
+  assert.equal((await view()).local,local);
+  assert.equal((await view()).phone,'');
+  assert.equal((await events[1].generate('b64')).status,401);
+  advance(86400001);
+  assert.equal((await events.at(-1).generate('b64')).status,401);
+  await request('/desktop/subscriptions',401);
 });

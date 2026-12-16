@@ -1,8 +1,9 @@
 // GPL-2.0. Single-window desktop service. Requests have a private, virtual HTTPS origin.
 import {readFile} from 'node:fs/promises';
+import {createHmac} from 'node:crypto';
 import {connectForCheck, convertLocal} from './platform.mjs';
 import panel from '../panel/worker.mjs';
-import {解析请求地址} from '../shared/runtime.mjs';
+import {解析请求地址, 计算双重摘要} from '../shared/runtime.mjs';
 import {renderDesktopPage, vendorFiles} from './ui.mjs';
 import {exportBackup, restoreBackup, importLegacy} from './backup.mjs';
 
@@ -34,10 +35,19 @@ function requirePassword(value) {
   return value;
 }
 
-export function createDesktopService({store, converter, launchCFData, now = Date.now}) {
+export function createDesktopService({store, converter, launchCFData, subscriptions, now = Date.now}) {
   // Store sessions only in this main process. Never trust a renderer-supplied Cookie header.
   let session, generation = 0;
-  const lock = () => { session = undefined; generation++; };
+  function lock() {
+    const previous = session;
+    session = undefined;
+    generation++;
+    if (!previous) return;
+    clearTimeout(previous.timer);
+    for (const listener of [previous.local, previous.phone]) {
+      if (listener) context.waitUntil(listener.close());
+    }
+  }
   const active = p => Boolean(p && session?.id === p.id && session.until > now());
   const tasks = new Set();
   const context = {waitUntil(task) {
@@ -45,20 +55,82 @@ export function createDesktopService({store, converter, launchCFData, now = Date
     tasks.add(job);
   }};
 
+  // The HTTP listener can request a format, never a panel URL, Cookie or request body.
+  // Separate per-profile keys keep LAN links out of the desktop and Worker auth paths.
+  async function startListener(current, address, scope) {
+    const owner = session;
+    const token = createHmac('sha256', current.key)
+      .update(JSON.stringify(['subscription', current.id, current.uuid, scope])).digest('hex').slice(0,32);
+    const isCurrent = () => session === owner && active(current);
+    const generate = async query => {
+      if (!isCurrent()) return blocked();
+      const internal = await 计算双重摘要(current.host + current.uuid);
+      if (!isCurrent()) return blocked();
+      const result = await dispatch(new Request(origin + '/sub?token=' + internal + '&' + query));
+      if (isCurrent()) return result;
+      await result.body?.cancel();
+      return blocked();
+    };
+    const listener = await subscriptions.listen({address, token, generate});
+    if (!isCurrent()) {
+      await listener.close();
+      return;
+    }
+    owner[scope] = listener;
+  }
+
+  async function links(current, data) {
+    if (!active(current)) return blocked();
+    if (!subscriptions) return error('当前版本未提供本地订阅服务。',503);
+    const owner = session;
+    if (owner.changing) return error('正在切换订阅地址，请稍后重试。',409);
+    owner.changing = true;
+    try {
+      const interfaces = subscriptions.addresses();
+      const available = ip => interfaces.some(item => item.address === ip);
+      if (data && data.address !== '' && !available(data.address)) return error('请选择当前电脑的局域网地址。');
+      const address = data ? data.address : available(owner.address) ? owner.address : '';
+      if (owner.phone && address !== owner.address) {
+        const old = owner.phone;
+        owner.phone = null;
+        owner.address = '';
+        await old.close();
+      }
+      if (owner !== session || !active(current)) return blocked();
+      if (!owner.local) {
+        try { await startListener(current, '127.0.0.1', 'local'); }
+        catch { /* Keep offline export and LAN sharing available on a port conflict. */ }
+      }
+      if (owner !== session || !active(current)) return blocked();
+      if (address && !owner.phone) {
+        try {
+          await startListener(current, address, 'phone');
+          owner.address = address;
+        } catch { return error('无法开启手机订阅，请检查所选网络和端口 13337。',503); }
+      }
+      if (owner !== session || !active(current)) return blocked();
+      return json({id:current.id, interfaces, address:owner.address || '',
+        local:owner.local?.base || '', phone:owner.phone?.base || ''});
+    } finally { owner.changing = false; }
+  }
+
   async function management(url, req, current) {
     const route = url.pathname.slice('/desktop/'.length);
     if (req.method === 'GET') {
+      if (route === 'subscriptions') return links(current);
       if (url.pathname === '/desktop' || route === '') return asset(await file('home.html'), 'home.html');
-      if (['home.css','home.js'].includes(route)) return asset(await file(route), route);
+      if (['home.css','home.js','subscriptions.js'].includes(route)) return asset(await file(route), route);
       if (route.startsWith('vendor/') && vendorFiles.includes(route.slice(7))) return asset(await file('ui/' + route), route);
       if (route === 'state') return json({
         profiles:store.list(), selected:current?.id, unlocked:active(current),
-        ...(active(current) ? {host:current.host, uuid:current.uuid} : {}),
+        ...(active(current) ? {host:current.host, uuid:current.uuid, sharing:Boolean(session.phone)} : {}),
       });
       return notFound();
     }
     if (req.method !== 'POST' || !req.headers.get('Content-Type')?.startsWith('application/json')) return error('请求格式错误。');
+    const captured = generation;
     const data = await req.json();
+    if (captured !== generation) return blocked();
     if (!data || typeof data !== 'object') return error('请求格式错误。');
     try {
       if (route === 'select') {
@@ -82,11 +154,20 @@ export function createDesktopService({store, converter, launchCFData, now = Date
         return json({ok:true});
       }
       if (!active(current)) return blocked();
+      if (route === 'save-subscription') {
+        if (data.addresses !== undefined && (typeof data.addresses !== 'string' || !data.addresses.trim())) {
+          return error('自定义优选地址不能为空。');
+        }
+        return dispatch(new Request(origin + '/admin/config.json', {
+          method:'POST', body:JSON.stringify(data.config),
+        }), data.addresses);
+      }
       if (route === 'cfdata') {
         await launchCFData();
         return json({ok:true});
       }
       if (data.id !== current.id) return error('配置已切换，请重新打开当前页面。', 409);
+      if (route === 'subscriptions') return links(current, data);
       if (route === 'backup') {
         const archive = await exportBackup(store, current.id, data.password);
         return new Response(archive, {headers:{'Content-Type':'application/octet-stream','Cache-Control':'no-store'}});
@@ -105,7 +186,7 @@ export function createDesktopService({store, converter, launchCFData, now = Date
     return notFound();
   }
 
-  async function dispatch(req) {
+  async function dispatch(req, addresses) {
     const url = 解析请求地址(req);
     if (url.origin !== origin || (req.headers.has('Origin') && req.headers.get('Origin') !== origin)) {
       return error('拒绝跨来源请求。', 403);
@@ -154,12 +235,26 @@ export function createDesktopService({store, converter, launchCFData, now = Date
     if (path === '/admin/config.json' && req.method === 'POST' && active(current)) {
       const cfg = JSON.parse(Buffer.from(init.body).toString('utf8'));
       if (cfg.UUID !== current.uuid || cfg.HOST !== current.host) return error('导入的域名或 UUID 与当前站点不符。请在桌面管理中单独导入。');
+      if (addresses !== undefined) {
+        // Keep the panel's validation and log, but commit both related values in one SQLite transaction.
+        const kv = env.KV;
+        env.KV = {...kv, put(key, value) {
+          if (key !== 'config.json' || value !== JSON.stringify(cfg, null, 2)) return kv.put(key, value);
+          if (captured !== generation || !active(current)) throw new Error('请重新登录。');
+          store.importKV(current.id, {'config.json':value, 'ADD.txt':addresses}, {overwrite:true});
+        }};
+      }
     }
     const response = await invoke(target,init);
     const out = new Headers(response.headers);
     const cookie = out.get('Set-Cookie')?.match(/^auth=[0-9a-f]{32}(?=;)/)?.[0];
     if (cookie && path === '/login' && captured === generation) {
+      lock();
       session = {id:current.id, cookie, until:now()+86400000};
+      session.timer = setTimeout(lock,86400000);
+      session.timer.unref();
+      // Open only loopback on login, also when the user returns to the desktop home screen.
+      if (subscriptions) await links(current).catch(() => {});
     }
     out.delete('Set-Cookie');
     out.set('Cache-Control','no-store');
