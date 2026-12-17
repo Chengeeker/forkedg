@@ -69,6 +69,29 @@ if (workerData === 'export') {
     const {uuid, subscriptions} = await runDesktop();
     const denied = [];
     t.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected external request'); });
+    // A packaged Worker can capture platform constructors when the module loads.
+    // As in split-core.test.cjs, shim Cloudflare's 101 response and WebSocketPair only.
+    const OriginalResponse = globalThis.Response;
+    const needWS = !globalThis.WebSocket;
+    if (needWS) globalThis.WebSocket = {OPEN: 1, CLOSING: 2, CLOSED: 3};
+    const listeners = {}, sent = [], client = {};
+    const server = {
+      readyState: 1, accept() {}, close() {}, send(data) { sent.push(Buffer.from(data)); },
+      addEventListener(type, handler) { listeners[type] = handler; },
+    };
+    globalThis.WebSocketPair = class { constructor() { return [client, server]; } };
+    globalThis.Response = class extends OriginalResponse {
+      constructor(body, init) {
+        if (init?.status === 101) return init;
+        super(body, init);
+      }
+    };
+    t.after(() => {
+      globalThis.Response = OriginalResponse;
+      delete globalThis.WebSocketPair;
+      if (needWS) delete globalThis.WebSocket;
+    });
+
     const entry = process.env.STANDALONE_FILE;
     const {default: worker} = await import(entry ? pathToFileURL(entry).href : '../core/standalone.mjs');
     const env = UUID => new Proxy({UUID}, {
@@ -98,28 +121,6 @@ if (workerData === 'export') {
       for (const path of ['/login', '/admin/config.json']) {
         await missing(await request('https://' + host + path, {method: 'POST', body: '{}'}));
       }
-    });
-
-    // As in split-core.test.cjs, shim Cloudflare's 101 response and WebSocketPair only.
-    const OriginalResponse = globalThis.Response;
-    const needWS = !globalThis.WebSocket;
-    if (needWS) globalThis.WebSocket = {OPEN: 1, CLOSING: 2, CLOSED: 3};
-    const listeners = {}, sent = [], client = {};
-    const server = {
-      readyState: 1, accept() {}, close() {}, send(data) { sent.push(Buffer.from(data)); },
-      addEventListener(type, handler) { listeners[type] = handler; },
-    };
-    globalThis.WebSocketPair = class { constructor() { return [client, server]; } };
-    globalThis.Response = class extends OriginalResponse {
-      constructor(body, init) {
-        if (init?.status === 101) return init;
-        super(body, init);
-      }
-    };
-    t.after(() => {
-      globalThis.Response = OriginalResponse;
-      delete globalThis.WebSocketPair;
-      if (needWS) delete globalThis.WebSocket;
     });
 
     const speed = Buffer.from('speed.cloudflare.com');
