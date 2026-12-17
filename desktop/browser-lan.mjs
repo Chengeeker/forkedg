@@ -3,7 +3,7 @@
 import {fork} from 'node:child_process';
 import {listenSubscriptions} from './subscription-server.mjs';
 
-const formats = new Set(['b64','clash','sb','target=home']);
+const formats = new Set(['b64','clash','sb','target=home','surge','quanx','loon']);
 
 export async function listenInApp(executable, {address, token, generate, port = 13337}) {
   const child = fork(import.meta.filename, ['--subscriptions'], {
@@ -15,7 +15,7 @@ export async function listenInApp(executable, {address, token, generate, port = 
     child.once('exit', resolve);
     child.once('error', () => { if (!child.pid) resolve(); });
   });
-  const fail = () => ready.reject(new Error('无法开启手机订阅。'));
+  const fail = () => ready.reject(new Error('无法启动局域网订阅。'));
   child.on('error',fail);
   child.once('exit',fail);
   child.once('disconnect',fail);

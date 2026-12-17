@@ -40,16 +40,20 @@ function requirePassword(value) {
 export function createDesktopService({store, converter, launchCFData, subscriptions, now = Date.now}) {
   // Store sessions only in this main process. Never trust a renderer-supplied Cookie header.
   let session, generation = 0;
+  let releasing = Promise.resolve();
   function lock() {
     const previous = session;
     session = undefined;
     generation++;
     if (!previous) return;
     clearTimeout(previous.timer);
+    clearInterval(previous.networkTimer);
     previous.sync?.abort();
-    for (const listener of [previous.local, previous.phone]) {
-      if (listener) context.waitUntil(listener.close());
-    }
+    // The browser edition releases the LAN socket in a separate process. A new
+    // session must not race its shutdown or a bind that was still in progress.
+    const closing = [previous.local, previous.phone].filter(Boolean).map(listener => listener.close());
+    releasing = Promise.allSettled([releasing, previous.binding, ...closing]).then(() => {});
+    context.waitUntil(releasing);
   }
   const active = p => Boolean(p && session?.id === p.id && session.until > now());
   const tasks = new Set();
@@ -74,33 +78,49 @@ export function createDesktopService({store, converter, launchCFData, subscripti
       await result.body?.cancel();
       return blocked();
     };
-    const listener = await subscriptions.listen({address, token, generate});
-    if (!isCurrent()) {
-      await listener.close();
-      return;
-    }
-    owner[scope] = listener;
+    owner.binding = (async () => {
+      const listener = await subscriptions.listen({address, token, generate});
+      if (!isCurrent()) return listener.close();
+      owner[scope] = listener;
+    })();
+    try { await owner.binding; } finally { owner.binding = null; }
   }
 
-  async function links(current, data) {
+  async function links(current, data, background = false) {
     if (!active(current)) return blocked();
     if (!subscriptions) return error('当前版本未提供本地订阅服务。',503);
     const owner = session;
-    if (owner.changing) return error('正在切换订阅地址，请稍后重试。',409);
-    owner.changing = true;
+    if (owner.changing) {
+      if (background) return;
+      await owner.changing;
+      if (session !== owner || !active(current)) return blocked();
+      if (owner.changing) return error('正在切换订阅地址，请稍后重试。',409);
+    }
+    const change = Promise.withResolvers();
+    owner.changing = change.promise;
     try {
-      const interfaces = subscriptions.addresses();
+      await releasing;
+      if (session !== owner || !active(current)) return blocked();
+      let interfaces = [], lanError = '';
+      try { interfaces = subscriptions.addresses(); }
+      catch { lanError = '暂时无法读取局域网网卡，请刷新重试。'; }
       const available = ip => interfaces.some(item => item.address === ip);
       if (data && data.address !== '' && !available(data.address)) return error('请选择当前电脑的局域网地址。');
-      const address = data ? data.address : available(owner.address) ? owner.address : '';
+      // Keep a manually selected LAN across refreshes, but never bind a wildcard
+      // address. An empty selection returns to automatic interface selection.
+      if (data) owner.preferred = data.address;
+      if (!available(owner.preferred)) owner.preferred = '';
+      const address = owner.preferred || interfaces[0]?.address || '';
       if (owner.phone && (owner.phone.closed || address !== owner.address)) {
         const old = owner.phone;
         owner.phone = null;
         owner.address = '';
-        await old.close();
+        owner.binding = old.close();
+        try { await owner.binding; } finally { owner.binding = null; }
       }
       if (owner !== session || !active(current)) return blocked();
-      if (!owner.local) {
+      if (!owner.local || owner.local.closed) {
+        owner.local = null;
         try { await startListener(current, '127.0.0.1', 'local'); }
         catch { /* Keep offline export and LAN sharing available on a port conflict. */ }
       }
@@ -109,14 +129,15 @@ export function createDesktopService({store, converter, launchCFData, subscripti
         try {
           await startListener(current, address, 'phone');
           owner.address = address;
-        } catch { return error('无法开启手机订阅，请检查所选网络和端口 13337。',503); }
+        } catch { lanError = '局域网订阅暂不可用，请检查网卡和端口 13337 后刷新。'; }
       }
+      if (background) return;
       if (owner !== session || !active(current)) return blocked();
       const cloud = await cloudStatus(current, store.kv(current.id));
       if (owner !== session || !active(current)) return blocked();
-      return json({id:current.id, interfaces, address:owner.address || '', cloud,
+      return json({id:current.id, interfaces, address:owner.phone ? owner.address : '', cloud, lanError,
         local:owner.local?.base || '', phone:owner.phone?.base || ''});
-    } finally { owner.changing = false; }
+    } finally { owner.changing = null; change.resolve(); }
   }
 
   async function management(url, req, current) {
@@ -281,8 +302,14 @@ export function createDesktopService({store, converter, launchCFData, subscripti
       session = {id:current.id, cookie, until:now()+86400000};
       session.timer = setTimeout(lock,86400000);
       session.timer.unref();
-      // Open only loopback on login, also when the user returns to the desktop home screen.
-      if (subscriptions) await links(current).catch(() => {});
+      // Start without a visit to the subscriptions panel. Reconcile after
+      // sleep, DHCP changes and late Wi-Fi connections even on the home page.
+      if (subscriptions) {
+        const refresh = () => links(current, undefined, true).catch(() => {});
+        session.networkTimer = setInterval(refresh, 15000);
+        session.networkTimer.unref();
+        await refresh();
+      }
     }
     out.delete('Set-Cookie');
     out.set('Cache-Control','no-store');

@@ -76,7 +76,8 @@ test('single node stays on the configured domain and independent subscription UR
     ['', '&amp;clash', '&amp;sb', '&amp;b64', '&amp;target=home']);
   assert.match(html, /id="desktopSubscriptions"/);
   assert.match(html, /isFirstVisit \? module.id === 'desktopSubscriptions'/);
-  assert.match(html, /id="desktopShareToggle"/);
+  assert.doesNotMatch(html + desktopScript, /desktopShareToggle|开启手机订阅|关闭局域网共享/);
+  assert.match(html, /id="desktopNetwork"[^>]*onchange="loadDesktopLinks\(true\)"/);
   assert.match(html, /id="desktopSavedNote"/);
   assert.match(html, /id="saveSubBtn">保存节点/);
   assert.doesNotMatch(html, /请更新订阅，才能获取最新节点内容|https:\/\/\$\{host\}\/sub\?token/);
@@ -180,7 +181,8 @@ async function linkPanel() {
   const html = await render('admin');
   const fields = {};
   for (const [,id] of html.matchAll(/id="(desktop\w+|homeBroadbandLinkGroup)"/g)) {
-    fields[id] = {setAttribute(k,v){ this[k]=v; }, replaceChildren(){}};
+    fields[id] = {setAttribute(k,v){ this[k]=v; },
+      replaceChildren(...options){ this.value = options[0]?.value || ''; }};
   }
   const inputs = [...html.matchAll(/data-sub-suffix="([^"]*)"/g)].map(([,suffix])=>{
     const buttons = {'[data-phone-qr]':{},'[data-copy-url]':{}};
@@ -189,13 +191,14 @@ async function linkPanel() {
   });
   const messages = [], copied = [], confirmations = [], requests = [];
   const ctx = vm.createContext({
-    document:{getElementById:id=>fields[id], querySelectorAll:()=>inputs}, Option:class {},
+    document:{getElementById:id=>fields[id], querySelectorAll:()=>inputs},
+    Option:class {constructor(text,value){ this.text=text; this.value=value; }},
     structuredClone, modifiedSections:new Set(), currentConfig:{优选订阅生成:{}}, originalConfig:{},
     updateButtonStates(){}, showToast:(message,type)=>messages.push({message,type}),
     confirm(message){ confirmations.push(message); return ctx.approve; },
     copyTextToClipboard(value){ copied.push(value); return true; },
     fetch(url,options){
-      requests.push({url, method:options.method, body:JSON.parse(options.body), redirect:options.redirect});
+      requests.push({url, method:options.method || 'GET', body:options.body && JSON.parse(options.body), redirect:options.redirect});
       return ctx.answer;
     },
   });
@@ -205,29 +208,74 @@ async function linkPanel() {
   return {fields,inputs,ctx,state,messages,copied,confirmations,requests};
 }
 
-test('choosing LAN never displays a loopback QR and sharing needs a separate explicit action', async () => {
+test('automatic LAN uses one URL per format for all clients and local mode never offers a loopback QR', async () => {
   const {ctx,state,fields,inputs,requests} = await linkPanel();
-  const local = 'http://127.0.0.1:13337/sub?token=local', phone = 'http://192.168.0.3:13337/sub?token=lan';
-  ctx.displayDesktopLinks(state);
-  assert.equal(fields.desktopModeLocal['aria-pressed'],'true');
-  assert.ok(inputs.every(input=>input.value.startsWith(local) && input.buttons['[data-phone-qr]'].hidden));
-  ctx.desktopSelectMode('lan');
-  assert.ok(inputs.every(input=>!input.value && input.buttons['[data-copy-url]'].disabled));
-  assert.equal(fields.desktopShareToggle.hidden,false);
-  assert.equal(requests.length,0);
-  fields.desktopNetwork.value = state.interfaces[0].address;
-  ctx.answer = Response.json({...state,phone});
-  await ctx.loadDesktopLinks(true);
-  assert.equal(requests.at(-1).body.address,state.interfaces[0].address);
-  assert.ok(inputs.every(input=>input.value.startsWith(phone) && !input.buttons['[data-phone-qr]'].hidden));
+  const phone = 'http://192.168.0.3:13337/sub?token=lan';
+  ctx.answer = Response.json({...state,phone,address:state.interfaces[0].address});
+  await ctx.loadDesktopLinks();
+  assert.equal(fields.desktopModeLan['aria-pressed'],'true');
+  assert.equal(fields.desktopLanPanel.hidden,true);
+  assert.equal(fields.desktopLinkRefresh.hidden,false);
+  assert.match(fields.desktopLinkStatus.textContent,/明文 HTTP.*VPN/);
+  assert.deepEqual(inputs.map(input=>input.value),['','&clash','&sb','&b64','&target=home'].map(s=>phone+s));
+  assert.ok(inputs.every(input=>!input.buttons['[data-phone-qr]'].hidden && !input.buttons['[data-copy-url]'].disabled));
   ctx.desktopSelectMode('local');
-  assert.equal(fields.desktopShareToggle.hidden,false); // can stop sharing from any mode
-  ctx.answer = Response.json(state);
+  assert.equal(fields.desktopLinkRefresh.hidden,true);
+  assert.ok(inputs.every(input=>input.value.startsWith(state.local) && input.buttons['[data-phone-qr]'].hidden));
+  ctx.desktopSelectMode('lan');
+  assert.ok(inputs.every(input=>input.value.startsWith(phone)));
+  assert.deepEqual(requests.map(item=>item.method),['GET']);
+});
+
+test('changing the LAN adapter invalidates old links immediately and a failed switch can be retried', async () => {
+  const {ctx,state,fields,inputs,requests} = await linkPanel();
+  const first = state.interfaces[0].address, second = '192.168.1.12';
+  state.interfaces.push({name:'Ethernet',address:second});
+  const phone = address => 'http://' + address + ':13337/sub?token=lan';
+  ctx.displayDesktopLinks({...state,address:first,phone:phone(first)});
+  assert.equal(fields.desktopLanPanel.hidden,false);
+  assert.equal(fields.desktopNetwork.value,first);
+  assert.ok(!fields.desktopNetwork.disabled);
+  fields.desktopNetwork.value = second;
+  const pending = Promise.withResolvers();
+  ctx.answer = pending.promise;
+  const change = ctx.loadDesktopLinks(true);
+  assert.ok(fields.desktopNetwork.disabled && fields.desktopLinkRefresh.disabled);
+  const empty = () => inputs.every(input=>!input.value && input.buttons['[data-copy-url]'].disabled &&
+    input.buttons['[data-phone-qr]'].hidden);
+  assert.ok(empty());
+  pending.resolve(Response.json({error:'网卡不可用'},{status:503}));
+  await change;
+  assert.ok(empty());
+  assert.equal(fields.desktopNetwork.disabled,false);
+  assert.equal(fields.desktopLinkRefresh.disabled,false);
+  assert.match(fields.desktopLinkStatus.textContent,/网卡不可用/);
+  fields.desktopNetwork.value = second;
+  ctx.answer = Response.json({...state,address:second,phone:phone(second)});
   await ctx.loadDesktopLinks(true);
-  assert.equal(requests.at(-1).body.address,'');
-  assert.ok(inputs.every(input=>input.value.startsWith(local) && input.buttons['[data-phone-qr]'].hidden));
-  ctx.displayDesktopLinks({...state,local:'',interfaces:[]});
-  assert.ok(inputs.every(input=>!input.value && input.buttons['[data-copy-url]'].disabled));
+  assert.ok(inputs.every(input=>input.value.startsWith(phone(second))));
+  assert.equal(fields.desktopNetwork.value,second);
+  assert.deepEqual(requests,Array(2).fill({url:'/desktop/subscriptions',method:'POST',
+    body:{id:state.id,address:second},redirect:'error'}));
+});
+
+test('LAN failure and adapter removal allow refresh without exposing the loopback URL', async () => {
+  const {ctx,state,fields,inputs,requests} = await linkPanel();
+  ctx.answer = Response.json({...state,lanError:'端口被占用'});
+  await ctx.loadDesktopLinks();
+  assert.equal(fields.desktopModeLan['aria-pressed'],'true');
+  assert.match(fields.desktopLinkStatus.textContent,/端口被占用/);
+  assert.equal(fields.desktopLinkRefresh.hidden,false);
+  ctx.answer = Response.json({...state,interfaces:[]});
+  await ctx.loadDesktopLinks();
+  assert.equal(fields.desktopNetwork.hidden,true);
+  assert.equal(fields.desktopLinkRefresh.hidden,false);
+  assert.ok(inputs.every(input=>!input.value && input.buttons['[data-copy-url]'].disabled && input.buttons['[data-phone-qr]'].hidden));
+  const phone = 'http://192.168.0.3:13337/sub?token=lan';
+  ctx.answer = Response.json({...state,phone,address:state.interfaces[0].address});
+  await ctx.loadDesktopLinks();
+  assert.ok(inputs.every(input=>input.value.startsWith(phone)));
+  assert.deepEqual(requests.map(item=>item.method),['GET','GET','GET']);
 });
 
 test('cloud setup copies a key only on demand and sync needs saved settings and confirmation', async () => {
@@ -270,7 +318,8 @@ test('cloud setup copies a key only on demand and sync needs saved settings and 
 test('synced profiles default to HTTPS, keep their previous snapshot on failure and never push on save', async () => {
   const {ctx,state,fields,inputs,requests} = await linkPanel();
   const base = 'https://node.example/sub?token=' + 'b'.repeat(64);
-  ctx.displayDesktopLinks({...state,local:'',interfaces:[],cloud:{...state.cloud,base,syncedAt:Date.now(),home:true}});
+  ctx.displayDesktopLinks({...state,phone:'http://192.168.0.3:13337/sub?token=lan',address:state.interfaces[0].address,
+    cloud:{...state.cloud,base,syncedAt:Date.now(),home:true}});
   assert.equal(fields.desktopModeCloud['aria-pressed'],'true');
   assert.equal(fields.homeBroadbandLinkGroup.hidden,false);
   assert.equal(inputs.at(-1).value,base+'&target=home');

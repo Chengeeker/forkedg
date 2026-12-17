@@ -136,8 +136,19 @@ async function settings(page, save) {
 }
 
 async function subscriptionLinks(page) {
-  step('verify client subscription URLs with phone sharing off');
-  await page.locator('#desktopShareToggle[aria-pressed="false"]').waitFor({state:'attached'});
+  step('check automatic LAN links when available, then verify the loopback URLs');
+  await page.locator('#desktopModeLan:enabled').waitFor();
+  check(await page.locator('#desktopShareToggle').count() === 0);
+  if (await page.locator('#desktopModeLan').getAttribute('aria-pressed') === 'true') {
+    const value = await page.locator('#clashLink').inputValue();
+    if (value) {
+      check(/^http:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)[\d.]+:13337\/sub\?token=[0-9a-f]{32}&clash$/.test(value));
+      check(await page.locator('button[onclick="showQRCode(\'clashLink\')"]').isVisible());
+    } else {
+      check(await page.locator('#desktopLinkRefresh').isVisible());
+    }
+  }
+  await page.locator('#desktopModeLocal').click();
   await page.locator('#desktopModeLocal[aria-pressed="true"]').waitFor();
   const links = {};
   for (const [id, format] of [['base64Link', 'b64'], ['clashLink', 'clash'], ['singboxLink', 'sb']]) {
@@ -186,7 +197,7 @@ async function localSubscription(url, locked = false, format = 'b64') {
 }
 
 async function editAddress(page) {
-  step('change the saved address through the panel without opening LAN access');
+  step('change the saved address through the panel');
   await page.reload({waitUntil: 'domcontentloaded'});
   await page.waitForFunction(expected => {
     const field = document.getElementById('customIPs');

@@ -63,9 +63,9 @@
           <div class="row"><code id="uuid"></code><button id="copy">复制 UUID</button></div>
         </div>
         <p>首次使用请确认云端的 UUID 与本机一致。桌面应用不会自动改写云端密钥。</p>
-        <p id="phoneSharing" hidden>手机订阅已开启。可在<a href="/admin">节点与订阅</a>中关闭，退出登录也会停止分享。</p>
-        <h2>导出到手机</h2>
-        <p>在<a href="/admin">节点与订阅</a>手动同步到 Pages 后，复制或扫码添加 Clash、sing-box 的 HTTPS 订阅。也可开启局域网分享，或在这里保存文件。请妥善保管链接和文件。</p>
+        <p id="phoneSharing" hidden>局域网订阅已就绪。同一局域网的设备可在<a href="/admin">节点与订阅</a>扫码或复制链接导入。退出登录后暂停提供订阅。</p>
+        <h2>订阅与导出</h2>
+        <p>需要跨网络更新时，可在<a href="/admin">节点与订阅</a>手动同步到 Pages，再使用域名 HTTPS 订阅。也可以在这里导出文件。请妥善保管链接和文件。</p>
         <form class="row" id="export">
           <select aria-label="客户端格式" name="format">
             <option value="mixed">节点列表 · TXT</option><option value="b64">Base64 · TXT</option>

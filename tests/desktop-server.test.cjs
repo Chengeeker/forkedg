@@ -105,6 +105,24 @@ test('a busy port rejects startup, generation is bounded and close drops pending
   await assert.rejects(pull(base));
 });
 
+test('VPN, host-only adapters and point-to-point routes cannot replace a physical LAN', async t => {
+  const {listLanAddresses, listenSubscriptions} = await api;
+  const nic = (address,netmask='255.255.255.0') => [{address,netmask,internal:false}];
+  const network = {
+    Bettbox:nic('10.8.0.1'), 'vEthernet (WSL)':nic('172.18.0.1'),
+    'WireGuard Tunnel':nic('10.10.0.2'), 'tun0':nic('10.12.0.3'),
+    'Ethernet 9':[{...nic('10.13.0.1')[0],mac:'00:00:00:00:00:00'}],
+    'Ethernet 8':nic('10.14.0.1','255.255.255.255'),
+  };
+  t.mock.method(os, 'networkInterfaces', () => network);
+  assert.deepEqual(listLanAddresses(),[]);
+  await assert.rejects(listenSubscriptions({address:'10.8.0.1', port:0,token:token(),generate}),/IPv4/);
+  network.Office=nic('172.20.0.42');
+  network['以太网']=nic('192.168.4.8');
+  network['Wi-Fi']=nic('192.168.7.8');
+  assert.deepEqual(listLanAddresses().map(n => n.address),['192.168.4.8','192.168.7.8','172.20.0.42']);
+});
+
 test('only listed private IPv4s are selectable and LAN requests must be in the bound subnet', async t => {
   const {listenSubscriptions, listLanAddresses} = await api;
   const nic = (address, netmask = '255.255.255.0') => ({address, netmask, internal:false});
@@ -134,10 +152,10 @@ test('only listed private IPv4s are selectable and LAN requests must be in the b
   });
   const {base} = await start(t, generate, {address:'192.168.2.200',port:undefined});
   const {host, pathname, search} = new URL(base);
-  for (const remoteAddress of ['192.168.2.150','192.168.2.100','192.168.3.150','127.0.0.1','10.0.0.1']) {
+  for (const remoteAddress of ['192.168.2.150','192.168.2.208','192.168.2.100','192.168.3.150','127.0.0.1','10.0.0.1']) {
     const req = {method:'GET', url:pathname+search, headers:{host}, headersDistinct:{host:[host]}, socket:{remoteAddress}};
     const res = {writeHead(status) { this.status = status; }, end() {}};
     await handle(req, res);
-    assert.equal(res.status, remoteAddress === '192.168.2.150' ? 200 : 404);
+    assert.equal(res.status, ['192.168.2.150','192.168.2.208'].includes(remoteAddress) ? 200 : 404);
   }
 });

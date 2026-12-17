@@ -48,8 +48,7 @@ const subscriptionSection = `<div class="module-content">
         <button type="button" id="desktopModeLan" aria-pressed="false" disabled onclick="desktopSelectMode('lan')">局域网</button>
       </div>
       <button type="button" id="desktopCloudSync" class="btn btn-primary" hidden onclick="desktopSyncCloud()">同步到云端</button>
-      <button type="button" id="desktopShareToggle" class="btn btn-primary" onclick="loadDesktopLinks(true)"
-        aria-pressed="false" hidden disabled>开启手机订阅</button>
+      <button type="button" id="desktopLinkRefresh" class="btn btn-secondary" hidden onclick="loadDesktopLinks()">刷新网卡</button>
     </div>
   </div>
   <div id="desktopCloudPanel" hidden>
@@ -71,10 +70,8 @@ const subscriptionSection = `<div class="module-content">
     <p id="desktopCloudError" class="desktop-hint" role="alert"></p>
   </div>
   <div id="desktopLanPanel" class="form-group desktop-network-group" hidden>
-    <label for="desktopNetwork">手机所在的局域网</label>
     <div class="desktop-share-options">
-      <select id="desktopNetwork" hidden></select>
-      <button type="button" id="desktopLinkRefresh" class="btn btn-secondary" onclick="loadDesktopLinks()">刷新网卡</button>
+      <select id="desktopNetwork" aria-label="电脑的局域网网卡" onchange="loadDesktopLinks(true)" hidden></select>
     </div>
   </div>
   <p id="desktopLinkStatus" class="desktop-hint" role="status">正在读取订阅地址…</p>

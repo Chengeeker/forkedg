@@ -13,23 +13,27 @@ function desktopLinkStatus(message) {
 
 function displayDesktopLinks(state) {
   if (!desktopLinks || state.id !== desktopLinks.id) {
-    desktopMode = state.cloud?.base ? 'cloud' : state.phone ? 'lan' : 'local';
+    desktopMode = state.cloud?.base ? 'cloud' : (state.phone || state.lanError) ? 'lan' : 'local';
     document.getElementById('desktopCloudSetup').open = !state.cloud?.base;
   }
   desktopLinks = state;
   const select = document.getElementById('desktopNetwork');
-  const selected = state.address || select.value;
-  select.replaceChildren(...state.interfaces.map(item => new Option(item.name + ' · ' + item.address, item.address)));
-  if (state.interfaces.some(item => item.address === selected)) select.value = selected;
+  const options = state.interfaces.map(item => new Option(item.name + ' · ' + item.address, item.address));
+  if (!state.address && !state.phone && options.length) {
+    const prompt = new Option('选择与设备同网的网卡', '');
+    prompt.disabled = true;
+    options.unshift(prompt);
+  }
+  select.replaceChildren(...options);
+  if (state.address) select.value = state.address;
   select.hidden = !state.interfaces.length;
-  select.disabled = Boolean(state.phone);
   desktopSelectMode(desktopMode);
 }
 
 function desktopSelectMode(mode) {
   if (!desktopLinks || (mode === 'cloud' && !desktopLinks.cloud)) return;
   desktopMode = mode;
-  const {cloud, phone, local, interfaces} = desktopLinks;
+  const {cloud, phone, local, interfaces, lanError} = desktopLinks;
   const remote = mode === 'cloud', lan = mode === 'lan';
   const base = remote ? cloud?.base : lan ? phone : local;
   for (const [name, id] of [['cloud','desktopModeCloud'], ['local','desktopModeLocal'], ['lan','desktopModeLan']]) {
@@ -37,21 +41,17 @@ function desktopSelectMode(mode) {
     button.setAttribute('aria-pressed', String(mode === name));
     button.disabled = (name === 'cloud' && !cloud) || desktopCloudBusy;
   }
-  document.getElementById('desktopLanPanel').hidden = !lan;
+  document.getElementById('desktopLanPanel').hidden = !lan || !interfaces.length || (Boolean(phone) && interfaces.length === 1);
+  document.getElementById('desktopLinkRefresh').hidden = !lan;
   document.getElementById('desktopCloudPanel').hidden = !remote;
   document.getElementById('desktopCloudSync').hidden = !remote;
-  const toggle = document.getElementById('desktopShareToggle');
-  toggle.hidden = !lan && !phone;
-  toggle.setAttribute('aria-pressed', String(Boolean(phone)));
-  toggle.textContent = phone ? '关闭局域网共享' : '开启手机订阅';
-  toggle.disabled = desktopCloudBusy || (!phone && !interfaces.length);
   const hideHome = remote && !cloud.home;
   document.getElementById('homeBroadbandLinkGroup').hidden = hideHome;
   for (const field of document.querySelectorAll('input[data-sub-suffix]')) {
     const suffix = field.dataset.subSuffix;
     const usable = Boolean(base) && !(hideHome && suffix === '&target=home');
     field.value = usable ? base + suffix : '';
-    field.placeholder = remote ? '同步后可用' : lan ? '开启手机订阅后可用' : '本机地址暂不可用';
+    field.placeholder = remote ? '同步后可用' : lan ? '局域网地址暂不可用' : '本机地址暂不可用';
     const group = field.closest('.subscription-link-wrapper');
     group.querySelector('[data-copy-url]').disabled = !usable;
     group.querySelector('[data-phone-qr]').hidden = !usable || mode === 'local';
@@ -65,40 +65,48 @@ function desktopSelectMode(mode) {
     else if (cloud.dirty) desktopLinkStatus('域名链接仍提供上次的配置。请先同步到云端，再在客户端更新订阅。');
     else desktopLinkStatus('电脑关机后也能通过域名更新订阅。修改节点后请先保存，再手动同步到云端。');
   } else if (lan) {
-    desktopLinkStatus(phone ? '局域网共享已开启。同网手机可用客户端扫码或复制链接导入。更新完成后可关闭共享。'
-      : interfaces.length ? '请选择与手机同网的网卡。共享使用明文 HTTP，请仅在可信局域网开启。'
-      : '未检测到局域网地址，连接 Wi-Fi 或网线后请点「刷新网卡」。');
+    desktopLinkStatus(phone ? '同一局域网的多台设备可扫码或复制链接订阅。链接使用明文 HTTP，请仅在可信网络使用。使用 VPN 时请允许访问局域网。'
+      : lanError || (interfaces.length ? '请选择与设备同网的电脑网卡。'
+      : '未检测到局域网地址，连接 Wi-Fi 或网线后请点「刷新网卡」。'));
   } else {
-    desktopLinkStatus(base ? '本机链接仅供这台电脑使用。手机请选择「域名 HTTPS」或「局域网」。'
+    desktopLinkStatus(base ? '本机链接仅供这台电脑使用。其他设备请选择「局域网」或「域名 HTTPS」。'
       : '本机端口 13337 不可用。可先导出文件，或释放端口后重新打开面板。');
   }
 }
 
 async function loadDesktopLinks(change = false) {
   if (desktopLoading || desktopCloudBusy) return;
-  desktopLoading = true;
-  const toggle = document.getElementById('desktopShareToggle');
   const network = document.getElementById('desktopNetwork');
   const refresh = document.getElementById('desktopLinkRefresh');
-  toggle.disabled = network.disabled = refresh.disabled = true;
+  if (change && (!desktopLinks || !network.value)) return;
+  desktopLoading = true;
+  network.disabled = refresh.disabled = true;
   try {
     const options = {cache:'no-store', redirect:'error'};
     if (change) {
       options.method = 'POST';
       options.headers = {'Content-Type':'application/json'};
-      options.body = JSON.stringify({id:desktopLinks.id, address:desktopLinks.phone ? '' : network.value});
+      options.body = JSON.stringify({id:desktopLinks.id, address:network.value});
+    }
+    if (desktopMode === 'lan') {
+      // The old listener may already be gone. Never offer its URL under the new network.
+      desktopLinks = {...desktopLinks, phone:'', address:'', lanError:'正在更新局域网地址…'};
+      desktopSelectMode('lan');
     }
     const response = await fetch('/desktop/subscriptions', options);
     const state = await response.json();
     if (!response.ok) throw new Error(state.error || '无法获取订阅地址。');
     displayDesktopLinks(state);
   } catch (error) {
-    if (!desktopLinks) document.getElementById('desktopLanPanel').hidden = false;
-    desktopLinkStatus(error.message + ' 请刷新网卡或重新登录。');
-    toggle.disabled = !desktopLinks?.phone && !network.value;
-    network.disabled = Boolean(desktopLinks?.phone);
+    const message = error.message + ' 请刷新网卡或重新登录。';
+    if (desktopLinks) {
+      displayDesktopLinks({...desktopLinks, phone:'', address:'', lanError:message});
+    } else {
+      refresh.hidden = false;
+      desktopLinkStatus(message);
+    }
   } finally {
-    refresh.disabled = false;
+    network.disabled = refresh.disabled = false;
     desktopLoading = false;
   }
 }

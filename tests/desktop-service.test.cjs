@@ -307,41 +307,151 @@ test('a stable URL refreshes from SQLite after saving addresses and cannot follo
   assert.equal((await readSource(stale)).status,404);
 });
 
-test('phone sharing requires an explicit private interface, survives saves, closes on lock and stays off at login', async t => {
+async function lanFixture(t) {
   const events = [];
-  const address = '192.168.1.70';
-  const listen = async ({address,token,generate}) => {
-    const item = {address, token, generate, closed:false};
-    events.push(item);
-    return {base:'http://'+address+':13337/sub?token='+token, async close(){ item.closed=true; }};
+  const network = {
+    interfaces:[{name:'Ethernet',address:'192.168.1.70'}],
+    addresses:() => network.interfaces,
+    async listen({address,token,generate}) {
+      if (address === network.busy) throw Object.assign(new Error('Port busy'), {code:'EADDRINUSE'});
+      const item = {address, token, generate, closed:false,
+        base:'http://'+address+':13337/sub?token='+token, async close(){ item.closed=true; }};
+      events.push(item);
+      return item;
+    },
   };
-  const {post,request,login,save,advance} = await fixture(t,null,{
-    listen, addresses:() => [{name:'test',address}],
-  });
-  await post('/desktop/create',first);
+  const f = await fixture(t,null,network);
+  await f.post('/desktop/create',first);
+  const id = (await f.state()).selected;
+  const view = async () => (await f.request('/desktop/subscriptions')).json();
+  const select = async address => (await f.post('/desktop/subscriptions',{id,address})).json();
+  return {...f,events,network,id,view,select};
+}
+
+test('login starts LAN subscriptions automatically and preserves links across saves and re-login', async t => {
+  const {post,request,login,save,events,network,id,view} = await lanFixture(t);
+  const {address} = network.interfaces[0];
+  await request('/desktop/subscriptions',401);
+  await request('/login',200,{method:'POST',body:'password=wrong'});
+  assert.equal(events.length,0);
   await login(first);
-  const view = async () => (await request('/desktop/subscriptions')).json();
-  const {local,id} = await view();
-  assert.deepEqual(events.map(item => item.address),['127.0.0.1']);
+  // No panel visit or subscription request is needed to bind the LAN listener.
+  assert.deepEqual(events.map(item => item.address),['127.0.0.1',address]);
+  const {local,phone} = await view();
+  assert.equal(phone,events[1].base);
+  assert.notEqual(events[0].token,events[1].token);
   await post('/desktop/subscriptions',{id, address:'0.0.0.0'},400);
   await post('/desktop/subscriptions',{id:'stale', address},409);
-  const toggle = async address => (await post('/desktop/subscriptions',{id,address})).json();
-  const {phone} = await toggle(address);
-  assert.notEqual(events[0].token,events[1].token);
   await save();
   assert.ok((await events[1].generate('b64')).ok);
   assert.equal((await view()).phone,phone);
-  assert.equal((await toggle('')).phone,'');
-  assert.equal(events[1].closed,true);
-  assert.equal(events[0].closed,false);
-  assert.equal((await toggle(address)).phone,phone);
+  assert.equal(events.length,2);
   await request('/logout',302);
   assert.ok(events.every(item => item.closed));
   await login(first);
   assert.equal((await view()).local,local);
-  assert.equal((await view()).phone,'');
+  assert.equal((await view()).phone,phone);
   assert.equal((await events[1].generate('b64')).status,401);
+  await post('/desktop/create',second);
+  assert.ok(events.every(item => item.closed));
+  await login(second);
+  assert.notEqual((await view()).phone,phone);
+});
+
+test('session expiry revokes and closes both subscription listeners', async t => {
+  const {login,events,advance,request} = await lanFixture(t);
+  t.mock.timers.enable({apis:['setTimeout']});
+  await login(first);
+  assert.equal(events.length,2);
   advance(86400001);
   assert.equal((await events.at(-1).generate('b64')).status,401);
+  t.mock.timers.tick(86400001);
+  assert.ok(events.every(item => item.closed));
   await request('/desktop/subscriptions',401);
+});
+
+test('refresh keeps the selected LAN interface or recovers when it disappears', async t => {
+  const {login,events,network,view,select} = await lanFixture(t);
+  await login(first);
+  const {local,phone} = await view();
+  const wired = network.interfaces[0];
+  const wifi = {name:'Wi-Fi',address:'192.168.2.55'};
+  network.interfaces.push(wifi);
+  const selected = await select(wifi.address);
+  assert.equal(new URL(selected.phone).hostname,wifi.address);
+  assert.equal((await view()).phone,selected.phone);
+  assert.equal(events[1].closed,true);
+  network.interfaces.pop();
+  assert.equal((await view()).phone,phone);
+  assert.equal(events[2].closed,true);
+  assert.equal((await select('')).phone,phone);
+  network.interfaces = [];
+  assert.equal((await view()).phone,'');
+  assert.equal(events.at(-1).closed,true);
+  network.interfaces = [wired];
+  assert.equal((await view()).phone,phone);
+  const dropped = events.at(-1);
+  dropped.closed = true;
+  assert.equal((await view()).phone,phone);
+  assert.notEqual(events.at(-1),dropped);
+  assert.equal((await view()).local,local);
+  assert.equal(events[0].closed,false);
+});
+
+test('a busy LAN port preserves loopback and cloud status, then recovers on refresh', async t => {
+  const {login,events,network,view} = await lanFixture(t);
+  network.busy = network.interfaces[0].address;
+  await login(first);
+  const busy = await view();
+  assert.equal(busy.phone,'');
+  assert.ok(busy.lanError);
+  assert.equal(new URL(busy.local).hostname,'127.0.0.1');
+  assert.equal(busy.cloud.host,first.host);
+  network.busy = undefined;
+  const ready = await view();
+  assert.equal(new URL(ready.phone).hostname,network.interfaces[0].address);
+  assert.ok(!ready.lanError);
+  assert.equal(ready.local,busy.local);
+  assert.equal(events.length,2);
+});
+
+test('the service follows late Wi-Fi and DHCP changes without opening the panel', async t => {
+  const {login,events,network,request} = await lanFixture(t);
+  t.mock.timers.enable({apis:['setInterval']});
+  const poll = async () => {
+    t.mock.timers.tick(15000);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  network.interfaces = [];
+  await login(first);
+  assert.equal(events.length,1);
+  network.interfaces = [{name:'Wi-Fi',address:'192.168.2.55'}];
+  await poll();
+  assert.equal(events.at(-1).address,'192.168.2.55');
+  network.interfaces[0].address = '192.168.2.56';
+  await poll();
+  assert.equal(events[1].closed,true);
+  assert.equal(events.at(-1).address,'192.168.2.56');
+  await request('/logout',302);
+  await poll();
+  assert.equal(events.length,3);
+  assert.ok(events.every(item => item.closed));
+});
+
+test('re-login waits for the previous LAN helper to release its port', async t => {
+  const {login,events,request} = await lanFixture(t);
+  await login(first);
+  const old = events[1];
+  const release = Promise.withResolvers();
+  old.close = async () => { await release.promise; old.closed = true; };
+  await request('/logout',302);
+  const pending = login(first);
+  await new Promise(resolve => setImmediate(resolve));
+  const reboundTooSoon = events.some(item => item !== old && item.address === old.address);
+  release.resolve();
+  await pending;
+  assert.equal(reboundTooSoon,false);
+  assert.equal(old.closed,true);
+  assert.equal(events.at(-1).address,old.address);
+  assert.equal(events.at(-1).closed,false);
 });

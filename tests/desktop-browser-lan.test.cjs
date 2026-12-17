@@ -33,6 +33,9 @@ test('the subscription helper validates requests, handles port conflicts and rel
   assert.equal(generate.mock.callCount(),0);
   const results = await Promise.all([read(first.base,{'User-Agent':'ClashMetaForAndroid'}),read(first.base+'&target=home')]);
   assert.deepEqual(results,[{status:200,body:'fixture-clash'},{status:200,body:'fixture-target=home'}]);
+  for (const [agent,format] of [['Surge/5','surge'],['Quantumult X','quanx'],['Loon/3','loon']]) {
+    assert.deepEqual(await read(first.base,{'User-Agent':agent}),{status:200,body:'fixture-'+format});
+  }
   assert.equal((await read(first.base+'&sb')).status,502);
   assert.deepEqual(await read(first.base+'&b64'),{status:401,body:''});
   await first.close();
