@@ -4,10 +4,14 @@
 
 ## Windows 桌面窗口打不开时
 
-如果以前已在这台电脑上使用过桌面版，可以用本机默认浏览器打开同一面板。先退出桌面版，在已解压的 `forkedg.exe` 所在目录用 PowerShell 7 运行以下命令。
+如果这台电脑已有桌面配置，先退出原生窗口，双击解压目录中的 `forkedg-browser.exe`。它用默认浏览器打开同一面板，重复双击会复用本机服务。程序需要安装在 Program Files 的 PowerShell 7 和带 OpenJS Foundation 有效签名的 Node.js 24 或更高版本。启动参数为 `-PortableTemp -SystemNode`。
+
+入口会核对随包启动脚本的内容。可将入口单独放在名为 `Windows-x64` 的完整程序目录旁边，更新时请使用同一版本的入口与脚本。无需放宽系统安全设置。
+
+如需手动选择运行环境，可在 `forkedg.exe` 所在目录用 PowerShell 7 运行以下命令。
 
 ```powershell
-pwsh.exe -NoProfile -WindowStyle Hidden -File .\resources\app\desktop\start-browser.ps1
+pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 ```
 
 - 继续使用原 Windows 账户、站点和管理密码。兼容入口只支持已有的 Windows 加密配置，无法读取时会停止。两个入口共用数据，请勿同时运行。

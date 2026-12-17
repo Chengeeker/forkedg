@@ -49,6 +49,23 @@ if ((Get-FileHash -LiteralPath "build/local-cfdata/$binary").Hash -ne $hash) { t
 Copy-Item -LiteralPath "build/local-cfdata/$binary",'local-cfdata/LICENSE','build/local-cfdata/release/CFData-WEB-v1.8.5-source.zip' -Destination $cf
 Copy-Item -LiteralPath 'docs/windows-desktop.md' -Destination (Join-Path $dist 'README.md')
 Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $dist 'LICENSE-forkedg')
+# A standalone Windows GUI entry keeps command lines out of Explorer shortcuts.
+$browser = Join-Path $dist 'forkedg-browser.exe'
+$launcher = Join-Path $app 'desktop/start-browser.ps1'
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll `
+    "/resource:$launcher,start-browser.ps1" "/out:$browser" 'desktop/BrowserLauncher.cs'
+if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $browser)) { throw 'Browser launcher build failed' }
+# Exercise the same event as a second double-click, without opening a browser or user profile in CI.
+$created = $false
+$signal = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'Local\forkedg.Browser.Open', [ref]$created)
+try {
+    if (!$created) { throw 'Browser service already running' }
+    $check = Start-Process -FilePath $browser -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    if (!$check.WaitForExit(10000) -or $check.ExitCode -ne 0 -or !$signal.WaitOne(15000)) {
+        throw 'Browser launcher did not reach the existing service'
+    }
+} finally { $signal.Dispose() }
 "https://github.com/Chengeeker/forkedg/tree/$env:GITHUB_SHA" | Set-Content -LiteralPath (Join-Path $dist 'SOURCE.txt')
 if (Test-Path -LiteralPath (Join-Path $app 'core')) { throw 'Desktop must not include the forwarding Worker' }
 if (Get-ChildItem -LiteralPath $dist -Recurse -File | Where-Object { $_.Name -match '\.sqlite|\.fkg$|\.clixml$|^\.env|^_worker\.js$' }) {
