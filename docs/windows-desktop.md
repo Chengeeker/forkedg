@@ -68,6 +68,21 @@ pwsh.exe -NoProfile -WindowStyle Hidden -File .\resources\app\desktop\start-brow
 
 订阅链接只提供读取配置的能力，含有密钥。手机分享使用明文 HTTP，请只在可信网络开启，不要公开链接、二维码或下载的文件。客户端若不支持局域网 HTTP 订阅，可导出 YAML 或 JSON 文件，修改后需要重新导入。不要把本机地址、桌面窗口的地址或原来云端的 /sub 当作手机订阅链接。
 
+## 为已有单文件 Worker 制作桌面配套包
+
+常规部署可直接使用工作流提供的 `forkedg-forward-pages`。如需沿用本地单文件 Worker 的传输实现，Windows desktop 工作流另提供 `forkedg-pages-adapter`。它只适用于本项目已核对的、以 `export {ag as default}` 导出可写处理对象的模块。请勿单独部署适配文件。
+
+1. 下载同一提交的适配包，解压出 `desktop-ag.js`。从该工作流的适配步骤取 `[adapter sha256]` 后的校验值。
+2. 在仓库根目录用 PowerShell 7 执行以下命令。输出文件应为新文件。脚本将原模块和预编译的适配文件依次写入 ZIP 根目录的单个 `_worker.js`，不改源文件。
+
+```powershell
+./desktop/pack-pages.ps1 -Worker ./_worker.js -Adapter ./desktop-ag.js -AdapterHash '替换为校验值' -OutputZip ./desktop-pages.zip
+```
+
+3. 部署前把 ZIP 中的文件单独解压为 `worker-test.mjs`，将环境变量 `STANDALONE_FILE` 设为它的绝对路径，执行 `node --test tests/desktop-offline.test.cjs tests/desktop-cloud-pages.test.cjs tests/desktop-cloud-sync.test.cjs`。确认传输、订阅同步和管理页面隔离均通过。
+
+此包保持桌面版的绑定和访问范围。传输需要有效的 UUID，域名订阅另需 SUB_KEY 和 SUB_KV。云端不开放网页登录和管理，不读取旧版管理 KV。若要使用原版网页管理，请单独按完整站点的部署方式操作。
+
 ## 本地数据和迁移
 
 - 应用使用 Windows 当前用户的 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 加密配置和 KV 内容，保存在应用用户数据目录的 `profiles.sqlite`。Windows 账户是本机保护边界。退出应用会清除登录会话，站点之间独立登录。更换电脑或 Windows 账户请用加密备份迁移。

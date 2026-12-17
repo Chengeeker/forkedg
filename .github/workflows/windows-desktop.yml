@@ -52,6 +52,23 @@ jobs:
           }
           $env:STANDALONE_FILE = (Resolve-Path build/forward/standalone.mjs).Path
           node --test tests/desktop-offline.test.cjs tests/desktop-cloud-pages.test.cjs
+      - name: Build the optional Pages adapter and test it with a fixture module
+        run: |
+          ./desktop/node_modules/.bin/esbuild.cmd desktop/pages-adapter.mjs --bundle --format=iife --global-name=ForkedgDesktopPages --platform=neutral --target=es2022 --charset=utf8 --legal-comments=inline '--banner:js=;' '--footer:js=ForkedgDesktopPages.install(ag);' --outfile=build/pages-adapter/desktop-ag.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $adapter = Get-Content -Raw -LiteralPath build/pages-adapter/desktop-ag.js
+          if ($adapter.Length -gt 50000) { throw 'Unexpected transport implementation in adapter' }
+          $fixture = 'const ag = {fetch() {throw new Error("Unexpected fallback")}}; export {ag as default};'
+          Set-Content -LiteralPath build/test-adapter.mjs -Value ($fixture + [Environment]::NewLine + $adapter) -Encoding utf8
+          $env:STANDALONE_FILE = (Resolve-Path build/test-adapter.mjs).Path
+          node --test tests/desktop-cloud-pages.test.cjs tests/desktop-cloud-sync.test.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Write-Output ("[adapter sha256] " + (Get-FileHash -LiteralPath build/pages-adapter/desktop-ag.js).Hash)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forkedg-pages-adapter
+          path: build/pages-adapter/
+          if-no-files-found: error
       - name: Verify the Windows converter and real local conversion
         run: |
           ./desktop/converter/prepare.ps1 -Destination ./desktop/converter/bin
