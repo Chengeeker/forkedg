@@ -2,6 +2,7 @@
 const {test} = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs/promises'), vm = require('node:vm'), crypto = require('node:crypto'), os = require('node:os'), path = require('node:path');
 const {准备Pages} = require('../scripts/prepare-pages.cjs');
+const {workerScriptSource, workerApi} = require('./worker-harness.cjs');
 const id = 'a'.repeat(32), account = 'b'.repeat(32), uuid = '12345678-1234-4123-8123-123456789abc';
 const variables = {ADMIN: 'test-admin', KEY: 'test-key', UUID: uuid, OFF_LOG: 'true', CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: 'test-token', KV_NAMESPACE_NAME: 'my-project-production'};
 async function app(handler) {
@@ -19,15 +20,18 @@ async function app(handler) {
       assert(options.signal); calls.push({url, ...options}); return handler(new URL(url), options);
     },
   });
-  const source = await fs.readFile('_worker.js', 'utf8');
-  vm.runInContext(source.replace('export default {', 'globalThis.worker = {') + '\nglobalThis.storage = 获取配置存储;', context);
+  const workerFile = process.env.WORKER_UNDER_TEST || '_worker.js';
+  context.__WT_ENABLE__ = true;
+  vm.runInContext(workerScriptSource(workerFile), context, {filename: workerFile});
+  const api = workerApi(context);
+  context.storage = api.获取配置存储;
   const env = {...variables, ASSETS: {fetch: async request => new Response(new URL(request.url).pathname)}};
   const pending = [];
   async function request(url, init = {}, bindings = env) {
     const incoming = new Request(url, init); incoming.cf = {colo: 'HKG', asn: 64512, country: 'CN'};
     return context.worker.fetch(incoming, bindings, {waitUntil(promise) { pending.push(promise); }});
   }
-  return {context, calls, env, request, pending};
+  return {context, api, calls, env, request, pending};
 }
 const json = result => Response.json({success: true, result});
 function server() {
@@ -123,7 +127,8 @@ test('ordinary visitors and unauthenticated admin requests do not access the API
   assert.equal((await runtime.request('https://project.pages.dev/')).status, 404);
   assert.equal((await runtime.request('https://project.pages.dev/admin')).status, 302);
   assert.equal((await runtime.request('https://project.pages.dev/login')).status, 200); assert.equal(runtime.calls.length, 0);
-  vm.runInContext("处理WS请求 = async () => new Response('ws'); 处理gRPC请求 = async () => new Response('grpc');", runtime.context);
+  runtime.api.处理WS请求 = async () => new Response('ws');
+  runtime.api.处理gRPC请求 = async () => new Response('grpc');
   await runtime.request('https://project.pages.dev/channel', {headers: {Upgrade: 'websocket'}});
   await runtime.request('https://project.pages.dev/channel', {method: 'POST', headers: {'Content-Type': 'application/grpc'}});
   assert.equal(runtime.calls.length, 0, 'Transport requests must not access the storage API');

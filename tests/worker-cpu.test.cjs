@@ -1,6 +1,7 @@
 // Chengeeker, 2026-11-09. GPL-2.0; see ../LICENSE. No network requests.
-const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const vm = require('node:vm'), assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const {evaluateWorker} = require('./worker-harness.cjs');
 const stats = {digests: 0, copiedBytes: 0, slices: 0};
 class CheckedBytes extends Uint8Array {
   set(input, offset) { stats.copiedBytes += input.length; return super.set(input, offset); }
@@ -20,12 +21,10 @@ const context = vm.createContext({
   }},
   fetch() { throw new Error('Unexpected external request'); },
 });
-vm.runInContext(fs.readFileSync('_worker.js', 'utf8').replace('export default {', 'globalThis.worker = {') +
-  '\nglobalThis.api = {创建Grain收纳器, 创建下行Grain发送器, 桥接下行数据流};', context);
-const api = context.api;
+const {api} = evaluateWorker(context, process.env.WORKER_UNDER_TEST || '_worker.js');
 const env = {ADMIN: 'test-only-password', KEY: 'test-only-key'};
 const explicitUuid = '12345678-1234-4123-8123-123456789abc';
-context.处理WS请求 = async (_request, uuid) => new Response(uuid);
+api.处理WS请求 = async (_request, uuid) => new Response(uuid);
 async function identify(bindings) {
   const request = new Request('https://test.invalid/channel', {headers: {Upgrade: 'websocket'}});
   request.cf = {colo: 'HKG', asn: 64512, country: 'CN'};

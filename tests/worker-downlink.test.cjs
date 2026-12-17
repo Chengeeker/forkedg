@@ -1,21 +1,24 @@
 // Chengeeker, 2026-12-16. GPL-2.0; see ../LICENSE. Offline stream lifecycle checks.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs'), vm = require('node:vm');
+const vm = require('node:vm');
+const {workerScriptSource, workerApi} = require('./worker-harness.cjs');
 const file = process.env.WORKER_UNDER_TEST || '_worker.js';
-const script = new vm.Script(fs.readFileSync(file, 'utf8').replace('export default {', 'globalThis.worker = {'), {filename: file});
+const script = new vm.Script(workerScriptSource(file), {filename: file});
 const cap = 32 * 1024;
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture() {
   const timers = new Set(), events = [], sent = [];
   const context = vm.createContext({
-    TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, URL, WebSocket: {OPEN: 1, CLOSING: 2},
+    __WT_ENABLE__: true,
+    TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, URL, atob, btoa, WebSocket: {OPEN: 1, CLOSING: 2},
     fetch() { throw new Error('Unexpected external request'); },
     setTimeout(fn, ms) { assert.equal(ms, 1); timers.add(fn); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
   });
   script.runInContext(context);
+  const api = workerApi(context);
   function tick() {
     assert.equal(timers.size, 1);
     const [fn] = timers;
@@ -27,7 +30,7 @@ function fixture() {
     send(chunk) { sent.push(Buffer.from(chunk)); events.push('send'); },
     close() { this.readyState = 3; events.push('client-close'); },
   };
-  return {client, timers, tick, sent, events, sender: context.创建下行Grain发送器, bridge: context.桥接下行数据流};
+  return {client, timers, tick, sent, events, sender: api.创建下行Grain发送器, bridge: api.桥接下行数据流};
 }
 
 test('tail and low-water boundaries preserve the exact number of timer rounds', async () => {

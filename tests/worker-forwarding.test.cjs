@@ -1,9 +1,10 @@
 // Chengeeker, 2026-12-16. GPL-2.0; see ../LICENSE. No sockets or external services.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs'), vm = require('node:vm');
+const vm = require('node:vm');
+const {workerScriptSource, workerApi} = require('./worker-harness.cjs');
 const file = process.env.WORKER_UNDER_TEST || '_worker.js';
-const script = new vm.Script(fs.readFileSync(file, 'utf8').replace('export default {', 'globalThis.worker = {'), {filename: file});
+const script = new vm.Script(workerScriptSource(file), {filename: file});
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
 function deferred() {
@@ -15,12 +16,14 @@ function deferred() {
 function fixture() {
   const timers = new Set(), events = [], attempts = [];
   const ctx = vm.createContext({
-    TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, URL, WebSocket: {OPEN: 1, CLOSING: 2},
+    __WT_ENABLE__: true,
+    TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, URL, atob, btoa, WebSocket: {OPEN: 1, CLOSING: 2},
     fetch() { throw new Error('Unexpected external request'); },
     setTimeout(fn, ms) { assert.equal(ms, 1000); timers.add(fn); return fn; },
     clearTimeout(fn) { timers.delete(fn); },
   });
   script.runInContext(ctx);
+  const api = workerApi(ctx);
   const state = {}, client = {readyState: 1, close() { events.push('client closed'); this.readyState = 3; }};
   const request = {fetcher: {connect({hostname, port}) {
     assert.equal(hostname, 'unit.invalid');
@@ -39,8 +42,8 @@ function fixture() {
     attempts.push({socket, ready});
     return socket;
   }}};
-  const start = data => ctx.转发字节流('unit.invalid', 443, data, client, null, state, 'test', request, {}, false, null, true);
-  return {ctx, start, attempts, events, timers, state};
+  const start = data => api.转发字节流('unit.invalid', 443, data, client, null, state, 'test', request, {}, false, null, true);
+  return {ctx, api, start, attempts, events, timers, state};
 }
 
 test('only the winning connection writes, installation waits for the previous stream to drain', async () => {
@@ -64,10 +67,10 @@ test('only the winning connection writes, installation waits for the previous st
 });
 
 test('an obsolete completion cannot replace the current socket or close its client', async () => {
-  const {ctx, start, attempts, events, state} = fixture();
+  const {api, start, attempts, events, state} = fixture();
   const pending = start(null);
   await turn();
-  ctx.失效TCP连接世代(state);
+  api.失效TCP连接世代(state);
   const replacement = state.socket = {};
   attempts[0].ready.resolve();
   attempts[1].ready.reject(new Error('cancelled'));

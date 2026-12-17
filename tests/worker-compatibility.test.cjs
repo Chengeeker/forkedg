@@ -2,7 +2,9 @@
 // Run from the repository root: node tests/worker-compatibility.test.cjs
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const source = fs.readFileSync('_worker.js', 'utf8');
+const {evaluateWorker} = require('./worker-harness.cjs');
+const workerFile = process.env.WORKER_UNDER_TEST || '_worker.js';
+const source = fs.readFileSync(workerFile, 'utf8');
 const context = vm.createContext({
   TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, DataView, URL, URLSearchParams, Request, Response, Headers,
   ReadableStream, WritableStream, TransformStream, AbortController, atob, btoa,
@@ -18,16 +20,7 @@ const context = vm.createContext({
   },
   fetch() { throw new Error('Unexpected external request'); },
 });
-const exported = [
-  '格式化用户标识', '编码带密钥文本', '解码带密钥文本', '计算认证摘要',
-  '获取UUID字节', '解析魏烈思请求', '获取SOCKS5账号', '获取代理默认端口', '反代参数获取',
-  '构造安全层记录', '安全层记录解析器', '构造握手消息', '握手消息解析器',
-  '执行流式认证加密', '执行流式认证解密', '导入分组认证密钥', '执行分组认证加密', '执行分组认证解密',
-  '构造中继消息属性', '构造中继消息', '获取传输协议配置', '获取本机标识', '计算双重摘要',
-  '解码WS早期数据',
-];
-vm.runInContext(source.replace('export default {', 'globalThis.worker = {') + `\nglobalThis.helpers = {${exported.join(',')}};`, context);
-const api = context.helpers;
+const {api} = evaluateWorker(context, workerFile);
 const plain = value => JSON.parse(JSON.stringify(value));
 const bytes = value => Buffer.from(value);
 const uuid = '12345678-1234-4123-8123-123456789abc';
@@ -207,7 +200,8 @@ const uuid = '12345678-1234-4123-8123-123456789abc';
   }
   assert.deepEqual(Buffer.concat(decoded), expected204, 'The validated stream responds before the upload ends');
   upload.close();
-  vm.runInContext('globalThis.originalForward = 转发字节流; 转发字节流 = () => new Promise(resolve => { globalThis.continueDial = resolve; });', context);
+  const originalForward = api.转发字节流;
+  api.转发字节流 = () => new Promise(resolve => { context.continueDial = resolve; });
   let upstream;
   const upstreamBody = new ReadableStream({start(c) { upstream = c; }});
   const normalResponse = request('/channel', {method: 'POST', body: upstreamBody, headers: {'Content-Type': 'application/grpc'}});
@@ -219,7 +213,7 @@ const uuid = '12345678-1234-4123-8123-123456789abc';
   assert.equal(Buffer.from(firstReply.value).toString('hex'), '00000000040a020000');
   upstream.close(); context.continueDial();
   assert.equal((await bounded(downlink.read())).done, true);
-  vm.runInContext('转发字节流 = originalForward; delete globalThis.originalForward; delete globalThis.continueDial;', context);
+  api.转发字节流 = originalForward; delete context.continueDial;
   assert.match(await (await request('/missing', {}, {...env, URL: 'nginx'})).text(), /Welcome to nginx/);
   const mirrored = [];
   context.fetch = async (url, options) => { mirrored.push({url, options}); return new Response('public.example', {headers: {'Content-Type': 'text/html'}}); };
@@ -231,11 +225,9 @@ const uuid = '12345678-1234-4123-8123-123456789abc';
   context.fetch = () => { throw new Error('Unexpected external request'); };
 
   // Routing mocks avoid dialing real services; the parsers and crypto above run unchanged.
-  vm.runInContext(`
-    处理WS请求 = async () => new Response('ws-route');
-    处理gRPC请求 = async () => new Response('grpc-route');
-    处理叉HTTP请求 = async () => new Response('xhttp-route');
-  `, context);
+  api.处理WS请求 = async () => new Response('ws-route');
+  api.处理gRPC请求 = async () => new Response('grpc-route');
+  api.处理叉HTTP请求 = async () => new Response('xhttp-route');
   assert.equal(await (await request('/channel', {headers: {Upgrade: 'websocket'}})).text(), 'ws-route');
   assert.equal(await (await request('/channel', {method: 'POST', headers: {'Content-Type': 'application/grpc'}})).text(), 'grpc-route');
   assert.equal(await (await request('/channel', {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}})).text(), 'xhttp-route');

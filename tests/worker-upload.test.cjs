@@ -1,18 +1,20 @@
 // Chengeeker, 2026-12-16. GPL-2.0; see ../LICENSE. In-memory upload tests only.
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs'), vm = require('node:vm');
-const source = fs.readFileSync(process.env.WORKER_UNDER_TEST || '_worker.js', 'utf8');
+const vm = require('node:vm');
+const {workerScriptSource, workerApi} = require('./worker-harness.cjs');
+const source = workerScriptSource(process.env.WORKER_UNDER_TEST || '_worker.js');
 const bytes = Uint8Array.of.bind(Uint8Array);
 
 function load(overrides = {}) {
   const context = vm.createContext({
-    TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, DataView, URL, TransformStream,
-    setTimeout, clearTimeout, queueMicrotask, console, ...overrides,
+    TextEncoder, TextDecoder, Uint8Array, ArrayBuffer, DataView, URL, TransformStream, atob, btoa,
+    setTimeout, clearTimeout, queueMicrotask, console, ...overrides, __WT_ENABLE__: true,
     fetch() { throw new Error('Unexpected external request'); },
   });
-  return vm.runInContext(source.replace('export default {', 'globalThis.worker = {') +
-    '\n({queue: 创建上行写入队列, stream: 创建上行Grain合包流})', context);
+  vm.runInContext(source, context, {filename: 'worker-under-test'});
+  const api = workerApi(context);
+  return {queue: api.创建上行写入队列, stream: api.创建上行Grain合包流};
 }
 function gate() {
   let open;

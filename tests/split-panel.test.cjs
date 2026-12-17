@@ -2,14 +2,12 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
-const {readFileSync} = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
+const {workerScriptSource} = require('./worker-harness.cjs');
 
 const origin = 'https://site.example';
 const variables = {ADMIN: 'test-admin', KEY: 'Quick-Key', UUID: '12345678-1234-4123-8123-123456789abc', OFF_LOG: 'true'};
-const source = readFileSync(path.join(__dirname, '..', '_worker.js'), 'utf8');
-const legacy = new vm.Script(source.replace('export default {', 'globalThis.worker = {'), {filename: '_worker.js'});
+const legacy = new vm.Script(workerScriptSource(process.env.WORKER_UNDER_TEST || '_worker.js'), {filename: '_worker.js'});
 
 function bindings(overrides) {
   const data = new Map();
