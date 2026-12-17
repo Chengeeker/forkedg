@@ -117,6 +117,9 @@ export function openStore(filename, {encrypt, decrypt}) {
 
   return {
     list, get,
+    // A read-only SQLite connection can pass both SELECT and BEGIN IMMEDIATE.
+    // Compile and run a real write statement without matching any stored record.
+    checkWritable() { db.exec('UPDATE profiles SET active = active WHERE 0'); },
     currentId: () => get()?.id ?? null,
     create(input, values = {}) {
       const item = profile(input);

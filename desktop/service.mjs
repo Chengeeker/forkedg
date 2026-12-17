@@ -93,7 +93,7 @@ export function createDesktopService({store, converter, launchCFData, subscripti
       const available = ip => interfaces.some(item => item.address === ip);
       if (data && data.address !== '' && !available(data.address)) return error('请选择当前电脑的局域网地址。');
       const address = data ? data.address : available(owner.address) ? owner.address : '';
-      if (owner.phone && address !== owner.address) {
+      if (owner.phone && (owner.phone.closed || address !== owner.address)) {
         const old = owner.phone;
         owner.phone = null;
         owner.address = '';
@@ -128,7 +128,7 @@ export function createDesktopService({store, converter, launchCFData, subscripti
       if (route.startsWith('vendor/') && vendorFiles.includes(route.slice(7))) return asset(await file('ui/' + route), route);
       if (route === 'state') return json({
         profiles:store.list(), selected:current?.id, unlocked:active(current),
-        ...(active(current) ? {host:current.host, uuid:current.uuid, sharing:Boolean(session.phone)} : {}),
+        ...(active(current) ? {host:current.host, uuid:current.uuid, sharing:Boolean(session.phone && !session.phone.closed)} : {}),
       });
       return notFound();
     }

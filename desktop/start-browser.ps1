@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0
 # This launcher is for the extracted Windows package and its existing forkedg profile.
 #Requires -Version 7.0
-param([switch]$Check, [switch]$PortableTemp)
+param([switch]$Check, [switch]$PortableTemp, [switch]$SystemNode)
 $ErrorActionPreference = 'Stop'
 $appData = [Environment]::GetFolderPath('ApplicationData')
 $profileDir = Join-Path $appData 'forkedg'
@@ -49,7 +49,17 @@ try {
     $settings = Get-Content -LiteralPath (Join-Path $profileDir 'Local State') -Raw -Encoding UTF8 | ConvertFrom-Json -AsHashtable
     $wrapped = [Convert]::FromBase64String($settings.os_crypt.encrypted_key)
     if ($wrapped.Length -le 5 -or [Text.Encoding]::ASCII.GetString($wrapped,0,5) -cne 'DPAPI') { throw 'Format' }
-    $info = [Diagnostics.ProcessStartInfo]::new($exe)
+    $runtime = $exe
+    if ($SystemNode) {
+        # Do not resolve executables via PATH or the portable application's directory.
+        $failure = '此入口需要安装在 Program Files 下、由 OpenJS Foundation 签名的 Node.js 24 或更高版本。'
+        $runtime = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'nodejs\node.exe'
+        $signature = Get-AuthenticodeSignature -LiteralPath $runtime
+        if ($signature.Status -ne 'Valid' -or
+            $signature.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'OpenJS Foundation' -or
+            (Get-Item -LiteralPath $runtime).VersionInfo.FileMajorPart -lt 24) { throw 'Runtime' }
+    }
+    $info = [Diagnostics.ProcessStartInfo]::new($runtime)
     $info.WorkingDirectory = $dist
     $info.UseShellExecute = $false
     $info.CreateNoWindow = $true
@@ -59,7 +69,8 @@ try {
     foreach ($name in 'NODE_OPTIONS','NODE_PATH','NODE_DEBUG','NODE_DEBUG_NATIVE','ELECTRON_ENABLE_LOGGING') {
         $null = $info.Environment.Remove($name)
     }
-    $info.Environment['ELECTRON_RUN_AS_NODE'] = '1'
+    if ($SystemNode) { $null = $info.Environment.Remove('ELECTRON_RUN_AS_NODE') }
+    else { $info.Environment['ELECTRON_RUN_AS_NODE'] = '1' }
     $info.Environment['APPDATA'] = $appData
     if ($PortableTemp) {
         $failure = '无法建立私有临时目录。请使用当前账户可写的本地 NTFS 目录。'
@@ -113,7 +124,12 @@ try {
         $line = $null
         $read = $child.StandardOutput.ReadLineAsync()
     }
-    if (!$child.WaitForExit(5000) -or $child.ExitCode -ne 0 -or !$started) { throw 'Service' }
+    if (!$child.WaitForExit(5000)) { throw 'Timeout' }
+    if ($child.ExitCode -eq 8) {
+        $failure = '本机数据库只读，设置无法保存。请检查当前账户能否写入 forkedg 数据目录。'
+        if (!$SystemNode) { $failure += ' 已安装 Node.js 时可以尝试 -SystemNode 启动参数。' }
+    }
+    if ($child.ExitCode -ne 0 -or !$started) { throw 'Service' }
     if ($Check) { Write-Output 'forkedg profile and local service OK' }
 } catch {
     $failed = $true

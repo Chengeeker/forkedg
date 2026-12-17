@@ -1,4 +1,4 @@
-// GPL-2.0. Runs in the packaged Node runtime. No Electron windows are created.
+// GPL-2.0. Runs in the packaged or installed Node runtime. No Electron windows are created.
 import {spawn} from 'node:child_process';
 import {createCipheriv, createDecipheriv, createSecretKey, randomBytes} from 'node:crypto';
 import {once} from 'node:events';
@@ -12,6 +12,7 @@ import {createLocalConverter} from './converter/index.mjs';
 import {createDesktopService, origin} from './service.mjs';
 import {openStore} from './storage.mjs';
 import {listLanAddresses, listenSubscriptions} from './subscription-server.mjs';
+import {listenInApp} from './browser-lan.mjs';
 
 const resource = name => fileURLToPath(new URL(name, import.meta.url));
 const data = join(process.env.APPDATA, 'forkedg');
@@ -76,10 +77,14 @@ async function openProfiles() {
 
 async function start() {
   const store = await openProfiles();
+  store.checkWritable();
   store.list();
+  const listen = options => process.versions.electron || options.address === '127.0.0.1'
+    ? listenSubscriptions(options)
+    : listenInApp(resource('../../../forkedg.exe'), options);
   const service = createDesktopService({
     store, converter:createLocalConverter({binaryDir:resource('./converter/bin/')}),
-    subscriptions:{listen:listenSubscriptions, addresses:listLanAddresses},
+    subscriptions:{listen, addresses:listLanAddresses},
     launchCFData:() => starting ??= openOptimizer().finally(() => { starting = null; }),
   });
   const state = await service.fetch(new Request(origin + '/desktop/state'));
@@ -106,4 +111,4 @@ async function start() {
   console.log(server.url);
 }
 
-start().catch(() => process.exit(1));
+start().catch(error => process.exit((error?.errcode & 255) === 8 ? 8 : 1));
