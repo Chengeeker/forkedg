@@ -52,18 +52,26 @@ jobs:
           }
           $env:STANDALONE_FILE = (Resolve-Path build/forward/standalone.mjs).Path
           node --test tests/desktop-offline.test.cjs tests/desktop-cloud-pages.test.cjs
-      - name: Build the optional Pages adapter and test it with a fixture module
+      - name: Compress the Pages adapter and test the packaged fixture
         run: |
-          ./desktop/node_modules/.bin/esbuild.cmd desktop/pages-adapter.mjs --bundle --format=iife --global-name=ForkedgDesktopPages --platform=neutral --target=es2022 --charset=utf8 --legal-comments=inline '--banner:js=;' '--footer:js=ForkedgDesktopPages.install(ag);' --outfile=build/pages-adapter/desktop-ag.js
+          ./desktop/node_modules/.bin/esbuild.cmd desktop/pages-adapter.mjs --bundle --format=iife --global-name=ForkedgDesktopPages --platform=neutral --target=es2022 --charset=utf8 --minify-whitespace --minify-syntax --legal-comments=inline '--banner:js=;' '--footer:js=ForkedgDesktopPages.install(ag);' --outfile=build/pages-adapter/desktop-ag.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $adapter = Get-Content -Raw -LiteralPath build/pages-adapter/desktop-ag.js
+          $adapter = Get-Item -LiteralPath build/pages-adapter/desktop-ag.js
           if ($adapter.Length -gt 50000) { throw 'Unexpected transport implementation in adapter' }
+          $hash = (Get-FileHash -LiteralPath $adapter.FullName).Hash
           $fixture = 'const ag = {fetch() {throw new Error("Unexpected fallback")}}; export {ag as default};'
-          Set-Content -LiteralPath build/test-adapter.mjs -Value ($fixture + [Environment]::NewLine + $adapter) -Encoding utf8
+          Set-Content -LiteralPath build/fixture.mjs -Value $fixture -Encoding utf8BOM
+          $source = [IO.File]::ReadAllBytes((Resolve-Path build/fixture.mjs).Path)
+          ./desktop/pack-pages.ps1 -Worker build/fixture.mjs -Adapter $adapter.FullName -AdapterHash $hash -OutputZip build/fixture.zip
+          Expand-Archive -LiteralPath build/fixture.zip -DestinationPath build/fixture
+          $packed = [IO.File]::ReadAllBytes((Resolve-Path build/fixture/_worker.js).Path)
+          $expected = $source + [IO.File]::ReadAllBytes($adapter.FullName)
+          if (![Linq.Enumerable]::SequenceEqual[byte]($packed, [byte[]]$expected)) { throw 'Unexpected bytes in packaged Worker' }
+          Copy-Item -LiteralPath build/fixture/_worker.js -Destination build/test-adapter.mjs
           $env:STANDALONE_FILE = (Resolve-Path build/test-adapter.mjs).Path
           node --test tests/desktop-cloud-pages.test.cjs tests/desktop-cloud-sync.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Write-Output ("[adapter sha256] " + (Get-FileHash -LiteralPath build/pages-adapter/desktop-ag.js).Hash)
+          Write-Output ("[adapter sha256] " + $hash)
       - uses: actions/upload-artifact@v4
         with:
           name: forkedg-pages-adapter
