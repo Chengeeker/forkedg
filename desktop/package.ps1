@@ -52,9 +52,10 @@ Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $dist 'LICENSE-forkedg'
 # A standalone Windows GUI entry keeps command lines out of Explorer shortcuts.
 $browser = Join-Path $dist 'forkedg-browser.exe'
 $launcher = Join-Path $app 'desktop/start-browser.ps1'
+$launcherSource = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'BrowserLauncher.cs')).Path
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll `
-    "/resource:$launcher,start-browser.ps1" "/out:$browser" 'desktop/BrowserLauncher.cs'
+    "/resource:$launcher,start-browser.ps1" "/out:$browser" $launcherSource
 if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $browser)) { throw 'Browser launcher build failed' }
 # Exercise the same event as a second double-click, without opening a browser or user profile in CI.
 $created = $false
