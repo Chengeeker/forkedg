@@ -2,6 +2,10 @@
 
 桌面应用负责管理和生成配置。手机使用已下载的配置直接连接 Cloudflare。默认云端只负责转发。启用「域名 HTTPS」后，电脑关机时手机也能从自己的 Pages 域名下载上次同步的订阅。登录、管理、日志查询和订阅生成始终留在本机。
 
+**与 CMD 版的区别在于管理面板运行在哪里。** 旧版 CMD 脚本把带管理后台的网页版部署到 Cloudflare。新版在 Windows 上管理配置，配套 Pages 包没有云端管理后台。升级桌面程序无需运行 CMD 或重建站点。
+
+[下载 Windows x64 客户端](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/forkedg-windows-x64.zip) · [下载配套 Pages 包](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/forkedg-forward-pages.zip) · [SHA-256 校验值](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/SHA256SUMS.txt)
+
 ## Windows 桌面窗口打不开时
 
 如果这台电脑已有桌面配置，先退出原生窗口，双击解压目录中的 `forkedg-browser.exe`。它用默认浏览器打开同一面板，重复双击会复用本机服务。程序需要安装在 Program Files 的 PowerShell 7 和带 OpenJS Foundation 有效签名的 Node.js 24 或更高版本。启动参数为 `-PortableTemp -SystemNode`。
@@ -43,15 +47,16 @@ pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 
 ## 需要的文件
 
-从同一次 [Windows desktop 构建](https://github.com/Chengeeker/forkedg/actions/workflows/windows-desktop.yml) 下载以下文件。解压到不同目录。
+首次使用 Pages 时，下载上方两个 ZIP。已有能正常转发的配套站点，只更新客户端即可。
 
 | 下载包 | 用途 |
 | --- | --- |
-| `forkedg-windows-x64` | Windows x64 桌面应用。完整解压，保留 resources 和 DLL，双击 forkedg.exe |
-| `forkedg-forward-worker` | 普通 Worker 的独立转发入口，含 standalone.mjs、wrangler.toml 和许可证 |
-| `forkedg-forward-pages` | 选择 Pages 时使用，目录中只包含 _worker.js |
+| `forkedg-windows-x64.zip` | 完整解压，保留 `resources` 和 DLL，进入 `forkedg` 目录双击 `forkedg.exe` |
+| `forkedg-forward-pages.zip` | 直接上传到 Pages，压缩包根目录仅含 `_worker.js` |
 
-云端只选一种入口。桌面应用不需要安装 Node、额外的本地数据库服务或 Vercel，也不需要管理员权限。当前为便携版，未使用 Windows 代码签名证书。构建不会发布站点或创建 Release。
+桌面应用为便携版，未使用 Windows 代码签名证书。原生窗口自带运行环境，无需另装 Node.js 或数据库服务。浏览器兼容入口的运行要求见上文。
+
+如果自行部署普通 Worker，可使用源码构建提供的 `forkedg-forward-worker`，其中包含 `standalone.mjs`、`wrangler.toml` 和许可证。Pages 和普通 Worker 选一种即可。
 
 ## 从空白站点开始
 
@@ -81,7 +86,7 @@ pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 
 ## 为已有单文件 Worker 制作桌面配套包
 
-常规部署可直接使用工作流提供的 `forkedg-forward-pages`。如需沿用本地单文件 Worker 的传输实现，Windows desktop 工作流另提供 `forkedg-pages-adapter`。它只适用于本项目已核对的、以 `export {ag as default}` 导出可写处理对象的模块。请勿单独部署适配文件。
+常规部署直接使用上方的 `forkedg-forward-pages.zip`。如需沿用本地单文件 Worker 的传输实现，Windows desktop 工作流另提供 `forkedg-pages-adapter`。它只适用于本项目已核对的、以 `export {ag as default}` 导出可写处理对象的模块。请勿单独部署适配文件。
 
 1. 下载同一提交的适配包，解压出 `desktop-ag.js`。从该工作流的适配步骤取 `[adapter sha256]` 后的校验值。
 2. 在仓库根目录用 PowerShell 7 执行以下命令。输出文件应为新文件。脚本将原模块和预编译的适配文件依次写入 ZIP 根目录的单个 `_worker.js`，不改源文件。
@@ -105,6 +110,6 @@ pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 
 ## 维护与回退
 
-下载同一工作流的新版本，完整解压到新目录。保留上一个目录、配置备份及云端上一版本，先在新目录验收。回退时关闭新版后启动原目录的程序。云端和本机可分开回退，回退时仍需保持相同的 UUID 与域名。
+从[项目首页](https://github.com/Chengeeker/forkedg#readme)下载新版客户端，完整解压到新目录。保留上一个目录、配置备份及云端上一版本，先在新目录验收。回退时关闭新版后启动原目录的程序。云端和本机可分开回退，回退时仍需保持相同的 UUID 与域名。
 
 桌面应用源代码按仓库 GPL-2.0 许可证提供。包内包含独立的 CFData-WEB 和 subconverter 组件及其许可、版本和对应源代码。
