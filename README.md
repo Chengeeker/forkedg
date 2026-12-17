@@ -10,7 +10,25 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 
 **在 Windows 上管理节点和订阅，用 Cloudflare Pages 或 Workers 转发连接。** 手机导入配置后直接连接云端，电脑可以关机。需要在外出时刷新订阅，可以把生成好的配置手动同步到自己的域名。
 
-[下载 Windows 版和配套包](https://github.com/Chengeeker/forkedg/actions/workflows/windows-desktop.yml) · [接入已有站点](#existing-site) · [新建 Pages 站点](#new-pages) · [手机导入](#subscribe) · [常见问题](#troubleshooting)
+## 下载 v1.2.0
+
+| 直接下载 | 使用方法 |
+| --- | --- |
+| **[Windows x64 客户端](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/forkedg-windows-x64.zip)** | 完整解压，进入 `forkedg` 文件夹，双击 `forkedg.exe` |
+| **[Cloudflare Pages 配套包](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/forkedg-forward-pages.zip)** | 保留 ZIP，直接上传至 Pages。压缩包根目录只有 `_worker.js` |
+
+首次使用 Pages 请下载两个包。已有正常运行的配套站点，只需更新 Windows 客户端。
+
+[版本说明](https://github.com/Chengeeker/forkedg/releases/tag/desktop-v1.2.0) · [SHA-256 校验值](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/SHA256SUMS.txt) · [接入已有站点](#existing-site) · [新建 Pages 站点](#new-pages) · [手机导入](#subscribe) · [常见问题](#troubleshooting)
+
+## 和 CMD 版有什么区别
+
+**核心区别是管理面板在哪里运行、配置在哪里保存。**
+
+- **新版 Windows 客户端**在电脑上管理站点、保存配置和生成订阅。配套 Pages 默认只负责转发。需要关机后刷新订阅时，可以手动同步一份订阅到云端。
+- **[旧版 CMD 部署工具](docs/pages-redeploy.md)** 负责把网页版部署到 Cloudflare。部署完成后，在云端 `/admin` 管理站点，配置保存在云端 KV，日常使用无需运行脚本。
+
+两种方式下，手机都可以在电脑关机后使用已下载的有效配置。仍需云端网页后台时，请保留原部署，避免用桌面配套包覆盖它。
 
 ## 先选订阅方式
 
@@ -20,17 +38,9 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 | 手机、平板和电脑在同一局域网 | 局域网 | 当前电脑上的配置，同网设备可以共用链接 |
 | 手机在外面，或电脑经常关机 | 域名 HTTPS | 云端最后一次成功同步的订阅 |
 
-**电脑关机后，已下载的有效配置仍可使用。** 本机和局域网链接需要电脑在线且面板已登录才能刷新。域名链接可以独立刷新，但本地修改需要手动同步。
+本机和局域网链接需要电脑在线且面板已登录才能刷新。域名链接可以独立刷新，但本地修改需要手动同步。
 
-## 下载和启动
-
-登录 GitHub，打开 [Windows desktop](https://github.com/Chengeeker/forkedg/actions/workflows/windows-desktop.yml)，选择 `main` 分支最近一次成功的运行，在页面底部的 [Artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts) 下载所需文件。首次部署 Pages 时，从同一次构建下载 Windows 客户端和 Pages 转发包。
-
-| 构建产物 | 用途 |
-| --- | --- |
-| `forkedg-windows-x64` | Windows 客户端。完整解压，进入 `forkedg` 目录，双击 `forkedg.exe` |
-| `forkedg-forward-pages` | Pages 转发包。保留下载的 ZIP，直接上传，包内根目录只有 `_worker.js` |
-| `forkedg-forward-worker` | 选择普通 Worker 时使用。包含 `standalone.mjs` 和 `wrangler.toml`，详见 [Workers 部署步骤](docs/windows-desktop.md#从空白站点开始) |
+## 启动客户端
 
 **桌面版**自带运行环境、CFData-WEB 本地优选工具和订阅转换器。解压后保留 `resources` 和 DLL 文件，日常使用只需启动 `forkedg.exe`。
 
@@ -125,6 +135,7 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 
 - [网页管理版](docs/web-deployment.md)保留了原来的 [Pages + GitHub 部署](docs/web-deployment.md#pages-github-setup)、[API 令牌设置](docs/web-deployment.md#kv-api-token)和[环境变量说明](docs/web-deployment.md#environment-variables)。
 - [Windows CMD 部署工具](docs/pages-redeploy.md)用于网页版。其「再次部署」会删除并重建 Pages 项目，更新桌面版时无需运行。
+- 自行部署普通 Worker 时，可使用独立转发入口 `forkedg-forward-worker`，详见 [Workers 部署步骤](docs/windows-desktop.md#从空白站点开始)。
 - [分离部署](docs/split-deployment.md)适合将转发入口与私有管理服务分别部署和维护。
 
 ## 来源与许可
