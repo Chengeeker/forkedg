@@ -26,6 +26,7 @@ $files = @(
     'LICENSE','login/index.html','admin/index.html','cdn-cgi/trace',
     'shared/runtime.mjs','shared/network.mjs','panel/config.mjs','panel/worker.mjs','panel/subscriptions.mjs','panel/public.mjs',
     'desktop/backup.mjs','desktop/main.mjs','desktop/home.css','desktop/home.html','desktop/home.js','desktop/ui.mjs',
+    'desktop/start-browser.ps1','desktop/browser-main.mjs','desktop/browser-server.mjs',
     'desktop/platform.mjs','desktop/service.mjs','desktop/storage.mjs','desktop/subscription-server.mjs','desktop/subscriptions.js',
     'desktop/converter/index.mjs','desktop/converter/rules.mjs',
     'shared/cloud-subscription.mjs','desktop/cloud-sync.mjs','desktop/legacy-kv.mjs',
