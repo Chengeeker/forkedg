@@ -298,16 +298,25 @@ async function smoke(dir) {
     await page.getByText('预发行版', {exact:true}).click();
     check(await app.evaluate(() => globalThis.releaseCalls === 1));
     check(await page.locator('#app-visit').isHidden());
-    check(await page.locator('#app-body [role=status]').textContent() === '');
+    check(await page.locator('#app-body [role=status]').textContent() === '尚未检查');
     await page.locator('#app-again').click();
-    await page.getByText('发现新版本 9.0.0-beta.1', {exact:true}).waitFor();
+    await page.getByText('9.0.0-beta.1', {exact:true}).waitFor();
     check(await page.locator('#app-visit').textContent() === '下载更新');
     check(await page.locator('#app-visit').getAttribute('href') ===
       'https://github.com/Chengeeker/forkedg/releases/download/desktop-v9.0.0-beta.1/forkedg-windows-x64.zip');
+    await page.getByText('最新版本', {exact:true}).waitFor();
+    check(await page.locator('#app-document').evaluate(panel => {
+      const bounds = selector => panel.querySelector(selector).getBoundingClientRect();
+      const left = bounds('#app-close'), right = bounds('#app-again'), action = bounds('#app-visit');
+      return bounds('dt').left === bounds('dt:last-of-type').left &&
+        bounds('dd').right === bounds('dd:last-of-type').right &&
+        left.width === right.width && left.right < right.left &&
+        action.left === left.left && action.right === right.right && action.bottom <= left.top;
+    }));
     await capture(page, 'app-check');
     await page.locator('#app-close').click();
     await page.locator('#app-check').click();
-    await page.getByText('发现新版本 9.0.0-beta.1', {exact:true}).waitFor();
+    await page.getByText('9.0.0-beta.1', {exact:true}).waitFor();
     check(await page.locator('[data-channel=preview]').getAttribute('aria-pressed') === 'true');
     await page.locator('#app-close').click();
     check(await app.evaluate(() => {

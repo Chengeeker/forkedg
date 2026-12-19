@@ -5,11 +5,11 @@ using System.Windows.Forms;
 using Chengeeker.AppInfo;
 
 [assembly: System.Reflection.AssemblyTitle("Pages 部署工具")]
-[assembly: System.Reflection.AssemblyVersion("1.1.3.0")]
+[assembly: System.Reflection.AssemblyVersion("1.1.4.0")]
 
 internal static class Program
 {
-    internal static readonly Product Current = new Product("Pages 部署工具", "1.1.3", "forkedg", "pages-deploy-", "PagesDeploy", "GPL-2.0");
+    internal static readonly Product Current = new Product("Pages 部署工具", "1.1.4", "forkedg", "pages-deploy-", "PagesDeploy", "GPL-2.0");
 
     [STAThread]
     static void Main()

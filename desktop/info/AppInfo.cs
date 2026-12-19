@@ -290,23 +290,88 @@ namespace Chengeeker.AppInfo
             }
         }
 
+        private static RadioButton ChannelButton(string title, bool selected)
+        {
+            var button = new RadioButton {
+                Text = title, Appearance = Appearance.Button, TextAlign = ContentAlignment.MiddleCenter,
+                AutoSize = true, Dock = DockStyle.Fill, FlatStyle = FlatStyle.Flat, Margin = new Padding(0),
+                Padding = new Padding(6, 7, 6, 7), UseVisualStyleBackColor = false
+            };
+            button.FlatAppearance.CheckedBackColor = SystemColors.Highlight;
+            Action sync = () => {
+                var background = button.Checked ? SystemColors.Highlight : SystemColors.Window;
+                button.BackColor = background;
+                button.ForeColor = button.Checked ? SystemColors.HighlightText : SystemColors.WindowText;
+                button.FlatAppearance.BorderColor = button.Checked ? SystemColors.Highlight : SystemColors.ControlDark;
+                button.FlatAppearance.MouseOverBackColor = button.Checked ? background : SystemColors.Control;
+            };
+            button.CheckedChanged += (s, e) => sync();
+            button.Checked = selected;
+            sync();
+            return button;
+        }
+
+        private static Label VersionCell(string text, bool value)
+        {
+            return new Label {
+                Text = text, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4),
+                TextAlign = value ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft
+            };
+        }
+
+        private static void StyleAction(Button button, bool primary, bool subtle)
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.Dock = DockStyle.Fill;
+            button.TextAlign = ContentAlignment.MiddleCenter;
+            button.Padding = new Padding(8, 7, 8, 7);
+            button.UseVisualStyleBackColor = false;
+            button.BackColor = subtle ? SystemColors.Window : primary ? SystemColors.Highlight : SystemColors.Control;
+            button.ForeColor = subtle && primary ? SystemColors.HotTrack :
+                subtle ? SystemColors.WindowText : primary ? SystemColors.HighlightText : SystemColors.ControlText;
+        }
+
         private void Updates()
         {
-            using (var form = Dialog("检查更新", 450, 250))
+            using (var form = Dialog(app.Name, 390, 270))
             using (var cancel = new CancellationTokenSource())
             {
-                var box = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22, 16, 12, 12), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.MaximizeBox = form.MinimizeBox = false;
+                form.MinimumSize = Size.Empty;
+                form.AutoSize = true;
+                form.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                form.AccessibleName = "检查更新";
+                var box = new TableLayoutPanel {
+                    AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
+                    Padding = new Padding(24, 18, 24, 20), MinimumSize = new Size(392, 0),
+                    ColumnCount = 2, RowCount = 7, Margin = new Padding(0)
+                };
+                box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                box.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+                for (int i = 0; i < box.RowCount; i++) box.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 form.Controls.Add(box);
-                box.Controls.Add(new Label { Text = "当前版本 " + app.Version, AutoSize = true, Margin = new Padding(3, 5, 3, 13) });
-                var channels = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
+                var title = new Label {
+                    Text = "检查更新", TextAlign = ContentAlignment.MiddleCenter, Font = heading,
+                    Dock = DockStyle.Fill, AutoSize = true, Margin = new Padding(0, 0, 0, 12)
+                };
+                box.Controls.Add(title, 0, 0);
+                box.SetColumnSpan(title, 2);
+                box.Controls.Add(VersionCell("当前版本", false), 0, 1);
+                box.Controls.Add(VersionCell(app.Version, true), 1, 1);
+                var resultKey = VersionCell("检查结果", false);
+                var status = VersionCell("正在检查…", true);
+                resultKey.Padding = status.Padding = new Padding(0, 0, 0, 13);
+                box.Controls.Add(resultKey, 0, 2);
+                box.Controls.Add(status, 1, 2);
                 bool preview = app.ReadChannel();
-                var stable = new RadioButton { Text = "正式版", AutoSize = true, Checked = !preview, Margin = new Padding(3, 6, 26, 6) };
-                var beta = new RadioButton { Text = "预发行版", AutoSize = true, Checked = preview, Margin = new Padding(3, 6, 3, 6) };
-                channels.Controls.AddRange(new Control[] { stable, beta });
-                box.Controls.Add(channels);
-                var status = new Label { AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(3, 12, 3, 15) };
-                box.Controls.Add(status);
-                var actions = new FlowLayoutPanel { AutoSize = true };
+                var stable = ChannelButton("正式版", !preview);
+                var beta = ChannelButton("预发行版", preview);
+                box.Controls.Add(stable, 0, 3);
+                box.Controls.Add(beta, 1, 3);
+                var browserError = VersionCell("无法打开浏览器", true);
+                browserError.Visible = false;
                 var close = ActionButton("关闭", form.Close);
                 Candidate candidate = null;
                 CancellationTokenSource active = null;
@@ -314,19 +379,36 @@ namespace Chengeeker.AppInfo
                 var check = ActionButton("检查更新", async () => await refresh());
                 var visit = ActionButton("下载更新", () => {
                     if (candidate == null) return;
-                    try { open(candidate.Link(app)); }
-                    catch (System.ComponentModel.Win32Exception) { status.Text = "无法打开浏览器"; }
+                    try { open(candidate.Link(app)); browserError.Visible = false; }
+                    catch (System.ComponentModel.Win32Exception) { browserError.Visible = true; }
                 });
+                StyleAction(visit, true, false);
+                visit.Margin = new Padding(0, 14, 0, 0);
                 visit.Visible = false;
-                actions.Controls.AddRange(new Control[] { check, visit, close });
+                box.Controls.Add(visit, 0, 4);
+                box.SetColumnSpan(visit, 2);
+                box.Controls.Add(browserError, 0, 5);
+                box.SetColumnSpan(browserError, 2);
+                box.Controls.Add(close, 0, 6);
+                box.Controls.Add(check, 1, 6);
                 form.CancelButton = close;
-                box.Controls.Add(actions);
+                Action<bool> offer = newer => {
+                    resultKey.Text = newer ? "最新版本" : "检查结果";
+                    visit.Visible = newer;
+                    browserError.Visible = false;
+                    StyleAction(close, false, newer);
+                    StyleAction(check, true, newer);
+                    int gap = newer ? 5 : 14;
+                    close.Margin = new Padding(0, gap, 6, 0);
+                    check.Margin = new Padding(6, gap, 0, 0);
+                };
+                offer(false);
                 Action reset = () => {
                     if (active != null) active.Cancel();
                     active = null;
                     candidate = null;
-                    visit.Visible = false;
-                    status.Text = "";
+                    offer(false);
+                    status.Text = "尚未检查";
                     check.Enabled = true;
                 };
                 refresh = async () => {
@@ -345,15 +427,15 @@ namespace Chengeeker.AppInfo
                             candidate = Candidate.Select(app, results, requestedPreview);
                             bool newer = candidate != null && candidate.CompareTo(Candidate.Parse(app.Version)) > 0;
                             visit.Text = newer && candidate.Package != null ? "下载更新" : "查看发行页";
-                            visit.Visible = newer;
+                            offer(newer);
                             status.Text = candidate == null ? (requestedPreview ? "暂无预发行版" : "暂无正式版") :
-                                newer ? "发现新版本 " + candidate.Version : "已是最新版本";
+                                newer ? candidate.Version : "已是最新版本";
                         }
                         catch (Exception error)
                         {
                             if (!operation.IsCancellationRequested)
                                 status.Text = error is GitHub.RateLimitException ?
-                                    "请求过于频繁，请稍后重试" : "检查失败，请稍后重试";
+                                    "请求过于频繁，请稍后重试" : "检查失败";
                         }
                         finally
                         {

@@ -12,7 +12,7 @@
     if (style) node.className = style;
     return node;
   }
-  function start(title, wide = false) {
+  function start(title, wide = false, update = false) {
     active++;
     id('title').textContent = title;
     retry.hidden = visit.hidden = id('back').hidden = true;
@@ -23,6 +23,11 @@
     body.replaceChildren();
     body.scrollTop = 0;
     dialog.classList.toggle('wide', wide);
+    dialog.classList.toggle('update', update);
+    dialog.classList.remove('has-update');
+    const actions = dialog.querySelector('.app-actions');
+    if (update) actions.append(visit, id('close'), retry);
+    else actions.append(retry, visit, id('close'));
     if (!dialog.open) dialog.showModal();
     body.focus({preventScroll:true});
     return active;
@@ -96,22 +101,29 @@
     });
   }
   async function updates() {
-    const ticket = start('检查更新');
-    const hint = element('p', '正在检查…');
+    const ticket = start('检查更新', false, true);
+    const facts = element('dl', null, 'app-versions');
+    const installed = element('dd', '…');
+    const resultKey = element('dt', '检查结果');
+    const hint = element('dd', '正在检查…');
+    facts.append(element('dt', '当前版本'), installed, resultKey, hint);
     hint.setAttribute('role', 'status');
-    const installed = element('p'), group = element('div', null, 'app-channels');
+    const group = element('div', null, 'app-channels');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', '更新通道');
-    body.append(installed, group, hint);
+    body.append(facts, group);
     let channel = 'stable', attempt = 0, unsaved = false;
     retry.textContent = '检查更新';
     retry.hidden = false;
     function render(message, candidate) {
       for (const b of group.children) b.setAttribute('aria-pressed', String(b.dataset.channel === channel));
       visit.hidden = !candidate?.newer;
+      resultKey.textContent = visit.hidden ? '检查结果' : '最新版本';
+      dialog.classList.toggle('has-update', !visit.hidden);
       visit.removeAttribute('href');
       if (candidate?.newer) {
         visit.textContent = candidate.direct ? '下载更新' : '查看发行页';
+        visit.dataset.action = candidate.direct ? 'download' : 'page';
         visit.href = candidate.url;
       }
       hint.textContent = message + (unsaved ? '（通道未保存）' : '');
@@ -127,9 +139,9 @@
         const candidate = result[channel];
         render(result.limited ? '请求过于频繁，请稍后重试' : !candidate ?
           (channel === 'preview' ? '暂无预发行版' : '暂无正式版') :
-          candidate.newer ? '发现新版本 ' + candidate.version : '已是最新版本', candidate);
+          candidate.newer ? candidate.version : '已是最新版本', candidate);
       } catch {
-        if (current(ticket) && currentAttempt === attempt) render('检查失败，请稍后重试');
+        if (current(ticket) && currentAttempt === attempt) render('检查失败');
       } finally {
         if (current(ticket) && currentAttempt === attempt) retry.disabled = false;
       }
@@ -138,7 +150,7 @@
     try {
       const data = await info();
       if (!current(ticket)) return;
-      installed.textContent = '当前版本 ' + data.version;
+      installed.textContent = data.version;
       channel = data.preview ? 'preview' : 'stable';
       for (const [value, title] of [['stable', '正式版'], ['preview', '预发行版']]) {
         const option = element('button', title);
@@ -149,11 +161,11 @@
           const generation = ++attempt;
           retry.disabled = false;
           unsaved = false;
-          render('');
+          render('尚未检查');
           saving = saving.then(() => local('release-channel', {preview:value === 'preview'})).catch(() => {
             if (current(ticket) && channel === value) {
               unsaved = true;
-              if (generation === attempt) render('');
+              if (generation === attempt) render('尚未检查');
             }
           });
         };
@@ -164,7 +176,7 @@
       await check();
     } catch {
       if (current(ticket)) {
-        render('检查失败，请稍后重试');
+        render('检查失败');
         retry.disabled = false;
         retry.onclick = updates;
       }

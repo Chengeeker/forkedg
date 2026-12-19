@@ -103,15 +103,32 @@ static class InfoTests
                             break;
                         case 1:
                             Find<RadioButton>(form, "正式版").Checked = true;
-                            Find<Label>(form, "发现新版本 4.2.4");
+                            var current = Find<Label>(form, "当前版本");
+                            var latest = Find<Label>(form, "最新版本");
+                            var available = Find<Label>(form, "4.2.4");
+                            Require(current.Left == latest.Left && current.Bottom <= latest.Top, "label alignment");
+                            Require(Find<Label>(form, app.Version).Right == available.Right, "value alignment");
+                            var stable = Find<RadioButton>(form, "正式版");
+                            var preview = Find<RadioButton>(form, "预发行版");
+                            Require(Math.Abs(stable.Width - preview.Width) <= 1 && available.Bottom <= stable.Top, "equal segments");
+                            Capture(form, capture + "-fallback");
                             Find<RadioButton>(form, "预发行版").Checked = true;
                             Require(queries == 1 && app.ReadChannel(), "One request, local channel");
-                            Require(!All(form).Any(item => item.Visible && item.Text.StartsWith("发现新版本")), "stale result");
+                            Require(!All(form).Any(item => item.Visible && item.Text == "4.2.4"), "stale result");
+                            Find<Label>(form, "检查结果");
+                            Find<Label>(form, "尚未检查");
+                            var close = Find<Button>(form, "关闭");
+                            var manual = Find<Button>(form, "检查更新");
+                            Require(Math.Abs(close.Width - manual.Width) <= 1 && close.Right < manual.Left, "equal actions");
+                            Capture(form, capture + "-idle");
                             Require(!All(form).Any(item => item.Visible && item.Text == "查看发行页"), "stale link");
                             Find<Button>(form, "检查更新").PerformClick();
-                            Find<Label>(form, "发现新版本 4.5.1-beta.1");
+                            Find<Label>(form, "4.5.1-beta.1");
                             Require(queries == 2 && opened == null, "manual only");
-                            Find<Button>(form, "下载更新").PerformClick();
+                            var action = Find<Button>(form, "下载更新");
+                            Require(action.Left == close.Left && action.Right == manual.Right && action.Bottom <= manual.Top, "full width action");
+                            Require(manual.Bottom < form.ClientSize.Height && manual.Right < form.ClientSize.Width, "fits in dialog");
+                            action.PerformClick();
                             Require(opened == target, "correct file");
                             Capture(form, capture + "-check");
                             form.Close();
@@ -132,7 +149,7 @@ static class InfoTests
                         case 6: Find<Button>(home, "检查更新").PerformClick(); break;
                         case 7:
                             Require(queries == 3 && Find<RadioButton>(form, "预发行版").Checked, "remember and check on reopen");
-                            Find<Label>(form, "发现新版本 4.5.1-beta.1");
+                            Find<Label>(form, "4.5.1-beta.1");
                             form.Close();
                             break;
                         case 8:
