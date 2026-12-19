@@ -29,8 +29,10 @@ pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 ## 已有 Pages 项目，改用域名订阅
 
 1. 完整退出旧版，打开新版 Windows 应用。已有本地配置直接登录。若旧站点的设置仅保存在 KV 中，先按下节导入。不要为已有节点重新生成 UUID。
-2. 在 Cloudflare 控制台打开「Workers 和 Pages → 你的 Pages 项目 → 自定义域」，添加或确认已生效的域名。域名应与电脑当前配置里的域名一致。使用自己的域名时，先在 [Pages 项目中关联域名](https://developers.cloudflare.com/pages/configuration/custom-domains/)。也可以直接用该项目的生产 pages.dev 域名。
-3. 回到 Windows 面板，点「节点与订阅 → 域名 HTTPS → 首次配置 Cloudflare Pages」，确认上方域名，点「复制 SUB_KEY」。它是当前配置专用的密钥。不要把 Cloudflare API 令牌或 UUID 填到这里。
+2. 打开「节点与订阅 → 域名 HTTPS」，查看「订阅域名」。它就是当前配置在「桌面管理」里的「转发地址」。在 Cloudflare「Workers 和 Pages」中打开部署 forkedg 的 Pages 项目。
+   - **默认域名**（如 `demo.pages.dev`）直接使用项目自带的[生产地址](https://developers.cloudflare.com/pages/get-started/direct-upload/)，继续第 3 步。请避免使用带分支名或部署编号的[预览地址](https://developers.cloudflare.com/pages/configuration/preview-deployments/)。
+   - **自定义域名**（如 `edge.example.com`）在项目的「自定义域」中查看。已生效可继续第 3 步。尚未添加时，点击「设置自定义域」，输入完整的订阅域名，按提示确认 DNS 记录。若子域名使用外部 DNS，请按 [Pages 指引](https://developers.cloudflare.com/pages/configuration/custom-domains/) 在 DNS 服务商处添加指向项目生产地址的 CNAME。等待域名生效后再继续。
+3. 在「域名 HTTPS」展开「首次配置 Cloudflare Pages」，点击「复制 SUB_KEY」。这是当前配置专用的密钥。请勿用 Cloudflare API 令牌或 UUID 代替。
 4. 在 Pages 项目的「设置 → 变量和机密」选择生产环境，保留与桌面端一致的 `UUID`，新增机密 `SUB_KEY`，粘贴刚才复制的值。两个值都不要公开。
 5. 在「存储和数据库 → Workers KV」创建一个命名空间，或使用已有的一个。回到 Pages 项目，在「设置 → 绑定 → 添加 → KV 命名空间」中填写变量名 `SUB_KV`，选中该命名空间并保存。这是 [KV 绑定](https://developers.cloudflare.com/pages/functions/bindings/)，不要把命名空间 ID 填进文本变量。
 6. 在现有直接上传型 Pages 项目的「部署 → 创建部署」选择生产环境，上传新版 `forkedg-forward-pages.zip`，等待部署成功。压缩包根目录只有 `_worker.js`。如果站点连接的是 Git 仓库，请使用该项目支持的部署方式，保留原项目及 KV。只改变量而不更新旧代码，无法使用同步接口。

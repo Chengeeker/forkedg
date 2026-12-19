@@ -53,18 +53,24 @@ const subscriptionSection = `<div class="module-content">
   </div>
   <div id="desktopCloudPanel" hidden>
     <div class="desktop-cloud-summary desktop-hint">
-      <strong id="desktopCloudHost"></strong>
+      <span>订阅域名 <strong id="desktopCloudHost"></strong></span>
       <span id="desktopCloudState"></span>
     </div>
     <details id="desktopCloudSetup" class="desktop-hint">
-      <summary>首次配置 Cloudflare Pages</summary>
+      <summary id="desktopCloudTitle">首次配置 Cloudflare Pages</summary>
       <ol>
-        <li>将上方域名绑定到自己的 Pages 项目。保持 <b>UUID</b> 与当前配置一致。</li>
-        <li>在生产环境添加机密变量 <b>SUB_KEY</b>，粘贴本机复制的密钥。请勿分享密钥。
-          <button type="button" id="desktopCloudKey" class="btn btn-secondary" onclick="desktopCopyCloudKey()">复制 SUB_KEY</button>
+        <li><b id="desktopCloudDomainTitle"></b> <span id="desktopCloudDomainStep"></span>
+          <div id="desktopCloudDns" hidden>已生效就跳到第 2 步。尚未添加时，点「设置自定义域」并填入该域名。按提示配置 DNS，等待域名生效。</div>
         </li>
-        <li>绑定 KV 命名空间，变量名填 <b>SUB_KV</b>，再用新版 Pages ZIP 重新部署。</li>
-        <li>点击「同步到云端」，再复制对应客户端的链接或扫描二维码。</li>
+        <li><b>设置机密</b> 打开「设置 → 变量和机密」<span id="desktopCloudEnvironment"></span>，添加以下两项机密。请勿分享。
+          <div><b>UUID</b> 粘贴从「桌面管理」复制的 UUID。与本机一致则无需修改。</div>
+          <div><b>SUB_KEY</b> 复制当前配置的密钥，粘贴后保存。
+            <button type="button" id="desktopCloudKey" class="btn btn-secondary" onclick="desktopCopyCloudKey()">复制 SUB_KEY</button>
+          </div>
+        </li>
+        <li><b>配置存储</b> 如无命名空间，先在「Workers KV」中创建。在「<span id="desktopCloudKvPath"></span>」选择 KV 命名空间，变量名填 <b>SUB_KV</b> 并保存。</li>
+        <li><b>重新部署</b> <span id="desktopCloudDeploy"></span></li>
+        <li><b>同步订阅</b> 部署成功后，回到本机保存节点，再点「同步到云端」。同步完成后复制订阅链接或扫码导入。</li>
       </ol>
     </details>
     <p id="desktopCloudError" class="desktop-hint" role="alert"></p>
@@ -156,7 +162,10 @@ const styles = `<style>
   .desktop-cloud-summary strong { font-size:15px; color:var(--text-primary) }
   #desktopCloudSetup summary { cursor:pointer; color:var(--text-primary); font-weight:600; width:fit-content }
   #desktopCloudSetup ol { padding-left:22px; margin:8px 0 }
-  #desktopCloudSetup li { padding:2px 0 }
+  #desktopCloudSetup li { padding:4px 0 }
+  #desktopCloudSetup li::marker, #desktopCloudSetup b { font-weight:600; color:var(--text-primary) }
+  #desktopCloudSetup li > b:first-child { margin-right:4px }
+  #desktopCloudSetup li > div { margin-top:3px }
   #desktopCloudKey { font-size:13px; padding:6px 12px; margin:2px 0 }
   #desktopCloudError { color:#b42318 }
   html.dark-mode #desktopCloudError { color:#fda29b }

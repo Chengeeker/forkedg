@@ -99,7 +99,7 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 
 ### 电脑关机后通过域名刷新
 
-1. 打开「节点与订阅 → 域名 HTTPS → 首次配置 Cloudflare Pages」，核对域名，点击「复制 SUB_KEY」。
+1. 在「节点与订阅 → 域名 HTTPS」查看订阅域名。项目自带的生产地址（如 `demo.pages.dev`）可直接使用。使用自己的域名时，请先[确认它已在该 Pages 项目生效](docs/windows-desktop.md#已有-pages-项目改用域名订阅)。展开「首次配置 Cloudflare Pages」，点击「复制 SUB_KEY」。
 2. 在配套 Pages 项目的生产环境保留原 `UUID`，添加机密 `SUB_KEY`，粘贴刚复制的值。
 3. 创建或选择一个 Workers KV 命名空间。在项目「设置 → 绑定」中添加 [KV 命名空间绑定](https://developers.cloudflare.com/pages/functions/bindings/)，变量名填 `SUB_KV`。保存后重新部署配套包。已有 Git 集成的项目请沿用对应的部署方式。
 4. 回到桌面版，确认节点已保存，点「同步到云端」。首次成功后，复制「域名 HTTPS」下对应格式的链接导入手机。此前使用局域网链接的设备需更换一次订阅地址。

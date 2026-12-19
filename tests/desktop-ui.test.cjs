@@ -278,6 +278,48 @@ test('LAN failure and adapter removal allow refresh without exposing the loopbac
   assert.deepEqual(requests.map(item=>item.method),['GET','GET','GET']);
 });
 
+test('cloud setup follows the active host without prompting Pages users to add a default domain', async () => {
+  const html = await render('admin');
+  const guide = fragment(html, 'id="desktopCloudPanel"', 'id="desktopCloudError"');
+  assert.match(guide, /订阅域名\s*<strong id="desktopCloudHost"/);
+  assert.match(guide, /已生效.*设置自定义域.*DNS.*生效/);
+  assert.match(guide, /变量和机密[\s\S]*UUID[\s\S]*SUB_KEY[\s\S]*SUB_KV[\s\S]*重新部署[\s\S]*同步到云端/);
+  assert.doesNotMatch(guide + desktopScript, /上方域名/);
+
+  const {ctx,state,fields,requests} = await linkPanel();
+  function select(host) {
+    ctx.displayDesktopLinks({...state,id:host,cloud:{...state.cloud,host}});
+    ctx.desktopSelectMode('cloud');
+    assert.equal(fields.desktopCloudHost.textContent,host);
+    return fields.desktopCloudDomainStep.textContent;
+  }
+  for (const host of ['edge.example.com','notpages.dev','demo.pages.dev.example.com']) {
+    const step = select(host);
+    assert.ok(step.includes(host));
+    assert.match(step,/自定义域/);
+    assert.equal(fields.desktopCloudDns.hidden,false);
+  }
+  assert.match(select('demo.account.workers.dev'),/对应的 Worker/);
+  assert.equal(fields.desktopCloudDns.hidden,true);
+  assert.doesNotMatch(fields.desktopCloudDeploy.textContent,/pages\.zip/);
+  assert.match(select('preview.demo.pages.dev'),/预览.*生产地址 demo\.pages\.dev/);
+  assert.equal(fields.desktopCloudDns.hidden,true);
+  assert.match(select('pages.dev'),/完整的项目地址/);
+  for (const host of ['demo.pages.dev','SITE-123.Pages.Dev.']) {
+    const step = select(host);
+    assert.ok(step.includes(host));
+    assert.match(step,/项目自带的生产地址/);
+    assert.doesNotMatch(step,/绑定|自定义域|DNS|预览/);
+    assert.equal(fields.desktopCloudDns.hidden,true);
+    assert.equal(fields.desktopCloudTitle.textContent,'首次配置 Cloudflare Pages');
+    assert.match(fields.desktopCloudEnvironment.textContent,/生产环境/);
+    assert.match(fields.desktopCloudDeploy.textContent,/forkedg-forward-pages\.zip/);
+  }
+  assert.match(select('back.example.com'),/自定义域.*back\.example\.com/);
+  assert.equal(fields.desktopCloudDns.hidden,false);
+  assert.equal(requests.length,0);
+});
+
 test('cloud setup copies a key only on demand and sync needs saved settings and confirmation', async () => {
   const {ctx,state,fields,inputs,messages,copied,confirmations,requests} = await linkPanel();
   ctx.displayDesktopLinks(state);

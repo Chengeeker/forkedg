@@ -11,6 +11,39 @@ function desktopLinkStatus(message) {
   document.getElementById('desktopLinkStatus').textContent = message;
 }
 
+function desktopCloudGuide(host) {
+  const domain = host.toLowerCase().replace(/\.$/, '');
+  const worker = domain === 'workers.dev' || domain.endsWith('.workers.dev');
+  const pages = domain === 'pages.dev' || domain.endsWith('.pages.dev');
+  const title = document.getElementById('desktopCloudDomainTitle');
+  const step = document.getElementById('desktopCloudDomainStep');
+  document.getElementById('desktopCloudHost').textContent = host;
+  document.getElementById('desktopCloudTitle').textContent = worker ? '首次配置 Cloudflare Workers' : '首次配置 Cloudflare Pages';
+  document.getElementById('desktopCloudDns').hidden = worker || pages;
+  if (worker) {
+    title.textContent = '打开 Worker';
+    step.textContent = '在 Cloudflare 的「Workers 和 Pages」中打开 ' + host + ' 对应的 Worker。';
+  } else if (pages) {
+    title.textContent = '确认生产地址';
+    const production = domain.split('.').slice(-3).join('.');
+    if (domain === 'pages.dev') {
+      step.textContent = '请在 Cloudflare 的「Workers 和 Pages」中查找完整的项目地址，再用该地址添加配置，例如 demo.pages.dev。';
+    } else if (domain !== production) {
+      step.textContent = '当前地址可能指向预览或某次部署。请在 Pages 项目中核对生产地址 ' + production + '，正式订阅建议用它添加配置。';
+    } else {
+      step.textContent = host + ' 是项目自带的生产地址。在 Cloudflare「Workers 和 Pages」中打开对应的 Pages 项目。';
+    }
+  } else {
+    title.textContent = '检查自定义域名';
+    step.textContent = '在 Cloudflare「Workers 和 Pages → 你的 Pages 项目 → 自定义域」中查找 ' + host + '。';
+  }
+  document.getElementById('desktopCloudEnvironment').textContent = worker ? '' : '，选择生产环境';
+  document.getElementById('desktopCloudKvPath').textContent = worker ? '绑定 → 添加绑定' : '设置 → 绑定 → 添加';
+  document.getElementById('desktopCloudDeploy').textContent = worker
+    ? '保存设置并部署支持订阅同步的 Worker。'
+    : '在「部署 → 创建部署」选择生产环境，上传 forkedg-forward-pages.zip。Git 项目按原方式部署。';
+}
+
 function displayDesktopLinks(state) {
   if (!desktopLinks || state.id !== desktopLinks.id) {
     desktopMode = state.cloud?.base ? 'cloud' : (state.phone || state.lanError) ? 'lan' : 'local';
@@ -57,7 +90,7 @@ function desktopSelectMode(mode) {
     group.querySelector('[data-phone-qr]').hidden = !usable || mode === 'local';
   }
   if (remote) {
-    document.getElementById('desktopCloudHost').textContent = cloud.host;
+    desktopCloudGuide(cloud.host);
     document.getElementById('desktopCloudState').textContent = base
       ? '上次同步 ' + new Date(cloud.syncedAt).toLocaleString() + (cloud.dirty ? ' · 本机有更新待同步' : '')
       : '尚未同步';
@@ -128,7 +161,7 @@ async function desktopCopyCloudKey() {
   try {
     const {key} = await desktopCloudRequest('key');
     if (!/^[a-f0-9]{64}$/.test(key) || !await copyTextToClipboard(key)) throw new Error();
-    showToast('SUB_KEY 已复制，请粘贴到 Pages 的机密变量中。', 'success');
+    showToast('SUB_KEY 已复制，请粘贴到「变量和机密」中的 SUB_KEY。', 'success');
   } catch {
     showToast('密钥复制失败，请检查剪贴板权限或重新登录。', 'error');
   } finally {
