@@ -67,6 +67,15 @@ namespace Chengeeker.AppInfo
         [DataMember(Name = "name")] public string Title;
         [DataMember(Name = "draft", IsRequired = true)] public bool Draft;
         [DataMember(Name = "prerelease", IsRequired = true)] public bool Preview;
+        [DataMember(Name = "assets")] public Attachment[] Assets;
+    }
+
+    [DataContract]
+    internal sealed class Attachment
+    {
+        [DataMember(Name = "name")] public string Name;
+        [DataMember(Name = "state")] public string State;
+        [DataMember(Name = "size")] public long Size;
     }
 
     internal sealed class Candidate : IComparable<Candidate>
@@ -74,7 +83,31 @@ namespace Chengeeker.AppInfo
         private static readonly Regex Pattern = new Regex(@"^[vV]?([0-9]+(?:\.[0-9]+){1,3})(?:-([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?(?:\+[a-zA-Z0-9.-]+)?$");
         private readonly int[] numbers = new int[4];
         private string[] suffix;
-        internal string Tag, Version;
+        internal string Tag, Version, Package;
+
+        internal string Link(Product app)
+        {
+            var root = "https://github.com/Chengeeker/" + app.Repo + "/releases/";
+            var tag = Uri.EscapeDataString(Tag);
+            return Package == null ? root + "tag/" + tag :
+                root + "download/" + tag + "/" + Uri.EscapeDataString(Package);
+        }
+
+        private string MatchPackage(Product app, Attachment[] files)
+        {
+            if (files == null) return null;
+            string expected;
+            switch (app.Key)
+            {
+                case "MSIInstaller": expected = "MSIInstaller.exe"; break;
+                case "PagesDeploy": expected = "Pages-Deploy-Windows.zip"; break;
+                case "CFDataLocal": expected = "CFData-Local-Windows-" + Version + ".zip"; break;
+                default: return null;
+            }
+            var names = files.Where(file => file != null && file.State == "uploaded" && file.Size > 0 &&
+                String.Equals(file.Name, expected, StringComparison.OrdinalIgnoreCase)).ToArray();
+            return names.Length == 1 ? names[0].Name : null;
+        }
 
         internal static Candidate Parse(string input)
         {
@@ -123,6 +156,7 @@ namespace Chengeeker.AppInfo
                 if (candidate == null && app.Repo == "MSIInstaller" && release.Tag == "正式版") candidate = Parse(release.Title);
                 if (candidate == null || (best != null && candidate.CompareTo(best) <= 0)) continue;
                 candidate.Tag = release.Tag;
+                candidate.Package = candidate.MatchPackage(app, release.Assets);
                 best = candidate;
             }
             return best;
@@ -212,9 +246,9 @@ namespace Chengeeker.AppInfo
             page.Controls.Add(new Label { Text = app.Name, Font = heading, AutoSize = true, Margin = new Padding(4, 6, 0, 16) });
             if (choose != null) Add("选择 MSI 文件", choose);
             Add("检查更新", Updates);
-            Add("关于应用", () => MessageBox.Show(this, app.Name + "\r\n版本 " + app.Version + "\r\nChengeeker", "关于应用", MessageBoxButtons.OK, MessageBoxIcon.Information));
             Add("开放源代码许可", () => Document(false));
             Add("隐私政策", () => Document(true));
+            Add("关于应用", () => MessageBox.Show(this, app.Name + "\r\n版本 " + app.Version + "\r\nChengeeker", "关于应用", MessageBoxButtons.OK, MessageBoxIcon.Information));
         }
 
         private void Add(string label, Action run)
@@ -258,7 +292,7 @@ namespace Chengeeker.AppInfo
 
         private void Updates()
         {
-            using (var form = Dialog("检查更新", 425, 238))
+            using (var form = Dialog("检查更新", 450, 250))
             using (var cancel = new CancellationTokenSource())
             {
                 var box = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(22, 16, 12, 12), FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
@@ -275,41 +309,65 @@ namespace Chengeeker.AppInfo
                 var actions = new FlowLayoutPanel { AutoSize = true };
                 var close = ActionButton("关闭", form.Close);
                 Candidate candidate = null;
-                List<Release> results = null;
-                string failure = null;
+                CancellationTokenSource active = null;
                 Func<Task> refresh = null;
-                var retry = ActionButton("重试", async () => await refresh());
-                var visit = ActionButton("查看更新", () => {
+                var check = ActionButton("检查更新", async () => await refresh());
+                var visit = ActionButton("下载更新", () => {
                     if (candidate == null) return;
-                    try { open("https://github.com/Chengeeker/" + app.Repo + "/releases/tag/" + Uri.EscapeDataString(candidate.Tag)); }
-                    catch (System.ComponentModel.Win32Exception) { status.Text = "无法打开发行页"; }
+                    try { open(candidate.Link(app)); }
+                    catch (System.ComponentModel.Win32Exception) { status.Text = "无法打开浏览器"; }
                 });
-                actions.Controls.AddRange(new Control[] { visit, retry, close });
+                visit.Visible = false;
+                actions.Controls.AddRange(new Control[] { check, visit, close });
                 form.CancelButton = close;
                 box.Controls.Add(actions);
-                Action render = () => {
-                    candidate = results == null ? null : Candidate.Select(app, results, beta.Checked);
-                    bool newer = candidate != null && candidate.CompareTo(Candidate.Parse(app.Version)) > 0;
-                    visit.Visible = newer;
-                    retry.Visible = failure != null;
-                    status.Text = failure ?? (results == null ? "正在检查…" : candidate == null ?
-                        (beta.Checked ? "暂无预发行版" : "暂无正式版") :
-                        newer ? "发现新版本 " + candidate.Version : "已是最新版本");
+                Action reset = () => {
+                    if (active != null) active.Cancel();
+                    active = null;
+                    candidate = null;
+                    visit.Visible = false;
+                    status.Text = "";
+                    check.Enabled = true;
                 };
                 refresh = async () => {
-                    failure = null;
-                    results = null;
-                    render();
-                    try { results = await query(app, cancel.Token); }
-                    catch (OperationCanceledException) { failure = "检查失败，请稍后重试"; }
-                    catch (GitHub.RateLimitException) { failure = "请求过于频繁，请稍后重试"; }
-                    catch (Exception) { failure = "检查失败，请稍后重试"; }
-                    if (!form.IsDisposed && !cancel.IsCancellationRequested) render();
+                    if (active != null || cancel.IsCancellationRequested) return;
+                    reset();
+                    bool requestedPreview = beta.Checked;
+                    using (var operation = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token))
+                    {
+                        active = operation;
+                        check.Enabled = false;
+                        status.Text = "正在检查…";
+                        try
+                        {
+                            var results = await query(app, operation.Token);
+                            if (operation.IsCancellationRequested) return;
+                            candidate = Candidate.Select(app, results, requestedPreview);
+                            bool newer = candidate != null && candidate.CompareTo(Candidate.Parse(app.Version)) > 0;
+                            visit.Text = newer && candidate.Package != null ? "下载更新" : "查看发行页";
+                            visit.Visible = newer;
+                            status.Text = candidate == null ? (requestedPreview ? "暂无预发行版" : "暂无正式版") :
+                                newer ? "发现新版本 " + candidate.Version : "已是最新版本";
+                        }
+                        catch (Exception error)
+                        {
+                            if (!operation.IsCancellationRequested)
+                                status.Text = error is GitHub.RateLimitException ?
+                                    "请求过于频繁，请稍后重试" : "检查失败，请稍后重试";
+                        }
+                        finally
+                        {
+                            if (active == operation)
+                            {
+                                active = null;
+                                if (!cancel.IsCancellationRequested) check.Enabled = true;
+                            }
+                        }
+                    }
                 };
                 beta.CheckedChanged += (s, e) => {
-                    bool saved = app.SaveChannel(beta.Checked);
-                    render();
-                    if (!saved) status.Text += "（通道未保存）";
+                    reset();
+                    if (!app.SaveChannel(beta.Checked)) status.Text = "未能保存更新通道";
                 };
                 form.FormClosing += (s, e) => cancel.Cancel();
                 form.Shown += async (s, e) => await refresh();

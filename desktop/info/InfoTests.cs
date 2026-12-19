@@ -66,11 +66,23 @@ static class InfoTests
         Require(Candidate.Select(app, releases, false).Version == "4.2.4", "stable filtering");
         Require(Candidate.Select(app, releases, true).Version == "4.5.1-beta.1", "preview filtering");
         Require(Candidate.Select(app, new Release[0], true) == null, "empty");
+        string expected = app.Key == "MSIInstaller" ? "MSIInstaller.exe" :
+            app.Key == "PagesDeploy" ? "Pages-Deploy-Windows.zip" : "CFData-Local-Windows-4.5.1-beta.1.zip";
+        releases[1].Assets = new[] {
+            new Attachment { Name = "other.zip", State = "uploaded", Size = 1 },
+            new Attachment { Name = expected, State = "starter", Size = 0 },
+            new Attachment { Name = expected, State = "uploaded", Size = 10 }
+        };
+        string target = "https://github.com/Chengeeker/" + app.Repo + "/releases/download/" + releases[1].Tag + "/" + expected;
+        Require(Candidate.Select(app, releases, true).Link(app) == target, "download link");
+        Require(Candidate.Select(app, releases, false).Link(app).Contains("/releases/tag/"), "page fallback");
+        Require(app.SaveChannel(false), "initial channel");
+        string opened = null;
         int queries = 0;
         bool passed = false;
         using (var home = new InfoWindow(app, app.Repo == "MSIInstaller" ? (Action)(() => {}) : null,
             (product, token) => { queries++; return Task.FromResult(releases); },
-            url => { throw new Exception("Unexpected external launch"); }))
+            url => { opened = url; }))
         using (var timer = new System.Windows.Forms.Timer { Interval = 350 })
         {
             string capture = app.Key;
@@ -83,7 +95,9 @@ static class InfoTests
                     {
                         case 0:
                             Require(queries == 0, "No startup request");
-                            Require(Find<Button>(home, "检查更新").Top < Find<Button>(home, "关于应用").Top, "Order");
+                            string[] labels = { "检查更新", "开放源代码许可", "隐私政策", "关于应用" };
+                            for (int i = 1; i < labels.Length; i++)
+                                Require(Find<Button>(home, labels[i - 1]).Top < Find<Button>(home, labels[i]).Top, "Order");
                             Capture(home, capture + "-home");
                             Find<Button>(home, "检查更新").PerformClick();
                             break;
@@ -91,8 +105,14 @@ static class InfoTests
                             Find<RadioButton>(form, "正式版").Checked = true;
                             Find<Label>(form, "发现新版本 4.2.4");
                             Find<RadioButton>(form, "预发行版").Checked = true;
-                            Find<Label>(form, "发现新版本 4.5.1-beta.1");
                             Require(queries == 1 && app.ReadChannel(), "One request, local channel");
+                            Require(!All(form).Any(item => item.Visible && item.Text.StartsWith("发现新版本")), "stale result");
+                            Require(!All(form).Any(item => item.Visible && item.Text == "查看发行页"), "stale link");
+                            Find<Button>(form, "检查更新").PerformClick();
+                            Find<Label>(form, "发现新版本 4.5.1-beta.1");
+                            Require(queries == 2 && opened == null, "manual only");
+                            Find<Button>(form, "下载更新").PerformClick();
+                            Require(opened == target, "correct file");
                             Capture(form, capture + "-check");
                             form.Close();
                             break;
@@ -104,12 +124,18 @@ static class InfoTests
                             break;
                         case 4: Find<Button>(home, "隐私政策").PerformClick(); break;
                         case 5:
-                            Require(All(form).OfType<TextBox>().Single().Text.Contains("infinitycm@foxmail.com") && queries == 1, "offline privacy");
+                            Require(All(form).OfType<TextBox>().Single().Text.Contains("infinitycm@foxmail.com") && queries == 2, "offline privacy");
                             Require(All(form).OfType<TextBox>().Single().SelectionLength == 0, "Unexpected selection");
                             Capture(form, capture + "-privacy");
                             form.Close();
                             break;
-                        case 6:
+                        case 6: Find<Button>(home, "检查更新").PerformClick(); break;
+                        case 7:
+                            Require(queries == 3 && Find<RadioButton>(form, "预发行版").Checked, "remember and check on reopen");
+                            Find<Label>(form, "发现新版本 4.5.1-beta.1");
+                            form.Close();
+                            break;
+                        case 8:
                             timer.Stop();
                             passed = true;
                             home.Close();

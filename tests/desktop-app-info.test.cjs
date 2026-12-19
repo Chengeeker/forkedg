@@ -13,6 +13,12 @@ test('versions, channels and shared repository tags', async () => {
   assert.equal(select(data, true, '1.11.0').newer, false);
   assert.equal(select(data, true, '1.10.0').version, '1.11.0-beta.10');
   assert.equal(select([], true), null);
+  const file = {name:'forkedg-windows-x64.zip', state:'uploaded', size:5};
+  const chosen = assets => select([{...row('desktop-v2.0.0'), assets}], false, '1.2.0');
+  assert.equal(chosen([file, {...file, name:'forkedg-forward-pages.zip'}]).url,
+    'https://github.com/Chengeeker/forkedg/releases/download/desktop-v2.0.0/forkedg-windows-x64.zip');
+  assert.equal(chosen([{...file, state:'starter'}, {...file, name:'../forkedg-windows-x64.zip'}]).direct, false);
+  assert.equal(chosen([file, {...file, name:'forkedg-windows-x64-v2.0.0.zip'}]).direct, false);
   let pages = 0;
   const results = await checkReleases(async (url, config) => {
     pages++;
@@ -42,7 +48,7 @@ test('offline notices, privacy and channel changes do not check for updates', as
     {method:'POST', body:JSON.stringify(body), headers:{'Content-Type':'application/json'}} : {}));
   try {
     const main = await (await request('')).text();
-    const positions = ['检查更新', '关于应用', '开放源代码许可', '隐私政策'].map(label => main.indexOf(label));
+    const positions = ['检查更新', '开放源代码许可', '隐私政策', '关于应用'].map(label => main.indexOf(label));
     assert.ok(positions.every((v, i) => v >= 0 && (!i || v > positions[i - 1])));
     assert.equal((await (await request('app-info')).json()).preview, false);
     assert.ok((await (await request('documents/privacy')).text()).includes('infinitycm@foxmail.com'));

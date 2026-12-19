@@ -31,7 +31,7 @@ foreach ($name in @('launcher.ps1', 'install.cmd', 'stop.cmd')) {
     [IO.File]::WriteAllText((Join-Path $windows $name), $text, (New-Object Text.UTF8Encoding($true)))
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $windows 'README.txt') -Force
-Compress-Archive -Path "$windows\*" -DestinationPath (Join-Path $release 'CFData-Local-Windows-1.0.1.zip') -Force
+Compress-Archive -Path "$windows\*" -DestinationPath (Join-Path $release 'CFData-Local-Windows-1.0.2.zip') -Force
 
 Copy-Item -LiteralPath $license -Destination $release -Force
 $hashes = Get-ChildItem -LiteralPath $release -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name }

@@ -289,18 +289,30 @@ async function smoke(dir) {
       globalThis.fetch = async url => {
         if (!String(url).startsWith('https://api.github.com/repos/Chengeeker/forkedg/releases?')) throw new Error('Offline');
         globalThis.releaseCalls++;
-        return Response.json([{tag_name:'desktop-v9.0.0-beta.1', prerelease:true, draft:false}]);
+        return Response.json([{tag_name:'desktop-v9.0.0-beta.1', prerelease:true, draft:false,
+          assets:[{name:'forkedg-windows-x64.zip', state:'uploaded', size:100}]}]);
       };
     });
     await page.locator('#app-check').click();
     await page.getByText('暂无正式版', {exact:true}).waitFor();
     await page.getByText('预发行版', {exact:true}).click();
+    check(await app.evaluate(() => globalThis.releaseCalls === 1));
+    check(await page.locator('#app-visit').isHidden());
+    check(await page.locator('#app-body [role=status]').textContent() === '');
+    await page.locator('#app-again').click();
     await page.getByText('发现新版本 9.0.0-beta.1', {exact:true}).waitFor();
+    check(await page.locator('#app-visit').textContent() === '下载更新');
+    check(await page.locator('#app-visit').getAttribute('href') ===
+      'https://github.com/Chengeeker/forkedg/releases/download/desktop-v9.0.0-beta.1/forkedg-windows-x64.zip');
     await capture(page, 'app-check');
+    await page.locator('#app-close').click();
+    await page.locator('#app-check').click();
+    await page.getByText('发现新版本 9.0.0-beta.1', {exact:true}).waitFor();
+    check(await page.locator('[data-channel=preview]').getAttribute('aria-pressed') === 'true');
     await page.locator('#app-close').click();
     check(await app.evaluate(() => {
       globalThis.fetch = globalThis.offlineFetch;
-      return globalThis.releaseCalls === 1;
+      return globalThis.releaseCalls === 3;
     }));
     await page.locator('#setup [name=name]').fill(name);
     await page.locator('#setup [name=host]').fill(host);

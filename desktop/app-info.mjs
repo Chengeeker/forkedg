@@ -62,11 +62,17 @@ export function select(releases, preview, installed = version) {
     const name = row.tag_name.slice('desktop-'.length);
     const parsed = parse(name);
     if (!parsed || (best && compare(parsed, best.parsed) <= 0)) continue;
-    best = {parsed, tag:row.tag_name, name:name.replace(/^v/i, '')};
+    const version = name.replace(/^v/i, '');
+    const names = ['forkedg-windows-x64.zip', 'forkedg-windows-x64-v' + version + '.zip'];
+    const matches = (Array.isArray(row.assets) ? row.assets : []).filter(asset =>
+      asset?.state === 'uploaded' && asset.size > 0 && names.includes(asset.name));
+    best = {parsed, tag:row.tag_name, name:version, file:matches.length === 1 ? matches[0].name : null};
   }
   if (!best) return null;
-  return {version:best.name, newer:compare(best.parsed, current) > 0,
-    url:'https://github.com/' + repo + '/releases/tag/' + encodeURIComponent(best.tag)};
+  const root = 'https://github.com/' + repo + '/releases/';
+  const tag = encodeURIComponent(best.tag);
+  return {version:best.name, newer:compare(best.parsed, current) > 0, direct:Boolean(best.file),
+    url:best.file ? root + 'download/' + tag + '/' + encodeURIComponent(best.file) : root + 'tag/' + tag};
 }
 
 export async function checkReleases(request = fetch) {

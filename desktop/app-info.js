@@ -18,6 +18,8 @@
     retry.hidden = visit.hidden = id('back').hidden = true;
     visit.removeAttribute('href');
     retry.onclick = null;
+    retry.textContent = '重试';
+    retry.disabled = false;
     body.replaceChildren();
     body.scrollTop = 0;
     dialog.classList.toggle('wide', wide);
@@ -101,20 +103,38 @@
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', '更新通道');
     body.append(installed, group, hint);
-    let channel = 'stable', results, failed = false, unsaved = false;
-    const render = () => {
-      const candidate = results?.[channel];
+    let channel = 'stable', attempt = 0, unsaved = false;
+    retry.textContent = '检查更新';
+    retry.hidden = false;
+    function render(message, candidate) {
       for (const b of group.children) b.setAttribute('aria-pressed', String(b.dataset.channel === channel));
       visit.hidden = !candidate?.newer;
-      if (candidate?.newer) visit.href = candidate.url;
-      retry.hidden = !(failed || results?.limited);
-      hint.textContent = failed ? '检查失败，请稍后重试' : !results ? '正在检查…' :
-        results.limited ? '请求过于频繁，请稍后重试' : !candidate ?
+      visit.removeAttribute('href');
+      if (candidate?.newer) {
+        visit.textContent = candidate.direct ? '下载更新' : '查看发行页';
+        visit.href = candidate.url;
+      }
+      hint.textContent = message + (unsaved ? '（通道未保存）' : '');
+    }
+    async function check() {
+      if (!current(ticket) || retry.disabled) return;
+      const currentAttempt = ++attempt;
+      retry.disabled = true;
+      render('正在检查…');
+      try {
+        const result = await (await local('check-updates', {})).json();
+        if (!current(ticket) || currentAttempt !== attempt) return;
+        const candidate = result[channel];
+        render(result.limited ? '请求过于频繁，请稍后重试' : !candidate ?
           (channel === 'preview' ? '暂无预发行版' : '暂无正式版') :
-          candidate.newer ? '发现新版本 ' + candidate.version : '已是最新版本';
-      if (unsaved) hint.textContent += '（通道未保存）';
-    };
-    retry.onclick = updates;
+          candidate.newer ? '发现新版本 ' + candidate.version : '已是最新版本', candidate);
+      } catch {
+        if (current(ticket) && currentAttempt === attempt) render('检查失败，请稍后重试');
+      } finally {
+        if (current(ticket) && currentAttempt === attempt) retry.disabled = false;
+      }
+    }
+    retry.disabled = true;
     try {
       const data = await info();
       if (!current(ticket)) return;
@@ -126,18 +146,29 @@
         option.onclick = () => {
           if (value === channel) return;
           channel = value;
+          const generation = ++attempt;
+          retry.disabled = false;
           unsaved = false;
-          render();
+          render('');
           saving = saving.then(() => local('release-channel', {preview:value === 'preview'})).catch(() => {
-            if (current(ticket) && channel === value) { unsaved = true; render(); }
+            if (current(ticket) && channel === value) {
+              unsaved = true;
+              if (generation === attempt) render('');
+            }
           });
         };
         group.append(option);
       }
-      render();
-      results = await (await local('check-updates', {})).json();
-    } catch { failed = true; }
-    if (current(ticket)) render();
+      retry.disabled = false;
+      retry.onclick = check;
+      await check();
+    } catch {
+      if (current(ticket)) {
+        render('检查失败，请稍后重试');
+        retry.disabled = false;
+        retry.onclick = updates;
+      }
+    }
   }
   id('about').onclick = about;
   id('privacy').onclick = privacy;
