@@ -57,6 +57,7 @@ export function openStore(filename, {encrypt, decrypt}) {
     db.exec([
       'CREATE TABLE IF NOT EXISTS profiles (ref BLOB PRIMARY KEY, data BLOB NOT NULL, active INTEGER NOT NULL DEFAULT 0) STRICT',
       'CREATE UNIQUE INDEX IF NOT EXISTS active_profile ON profiles(active) WHERE active = 1',
+      'CREATE TABLE IF NOT EXISTS app_preferences (id INTEGER PRIMARY KEY CHECK(id = 1), preview INTEGER NOT NULL CHECK(preview IN (0,1))) STRICT',
       'CREATE TABLE IF NOT EXISTS kv (ref BLOB NOT NULL REFERENCES profiles(ref), key TEXT NOT NULL, data BLOB NOT NULL, PRIMARY KEY(ref, key)) STRICT',
     ].join(';'));
   } catch (error) {
@@ -117,6 +118,10 @@ export function openStore(filename, {encrypt, decrypt}) {
 
   return {
     list, get,
+    releasePreview: () => db.prepare('SELECT preview FROM app_preferences WHERE id=1').get()?.preview === 1,
+    setReleasePreview(preview) {
+      db.prepare('INSERT OR REPLACE INTO app_preferences (id,preview) VALUES (1,?)').run(preview ? 1 : 0);
+    },
     // A read-only SQLite connection can pass both SELECT and BEGIN IMMEDIATE.
     // Compile and run a real write statement without matching any stored record.
     checkWritable() { db.exec('UPDATE profiles SET active = active WHERE 0'); },

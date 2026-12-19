@@ -123,8 +123,14 @@ function 选择部署方式 {
     Write-Host ''
     Write-Host '1：初次部署（创建新项目）'
     Write-Host '2：再次部署（保留 KV，删除并重建已有项目）'
+    $应用信息 = Join-Path (Split-Path $PSScriptRoot -Parent) 'AppInfo.exe'
+    if (Test-Path -LiteralPath $应用信息 -PathType Leaf) { Write-Host 'I：应用信息' }
     do {
         $选择 = (读取部署输入 '本次是否为初次部署？请输入 1 或 2').Trim()
+        if ($选择 -eq 'I' -and (Test-Path -LiteralPath $应用信息 -PathType Leaf)) {
+            & $应用信息
+            continue
+        }
         if ($选择 -in @('1','2')) { return $选择 }
         Write-Host '请输入数字 1 或 2；按 Ctrl+C 可退出。'
     } while ($true)

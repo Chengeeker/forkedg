@@ -1,5 +1,6 @@
 // GPL-2.0. Single-window desktop service. Requests have a private, virtual HTTPS origin.
 import {readFile} from 'node:fs/promises';
+import {describe, documentText, checkReleases} from './app-info.mjs';
 import {createHmac} from 'node:crypto';
 import {connectForCheck, convertLocal} from './platform.mjs';
 import panel from '../panel/worker.mjs';
@@ -37,7 +38,7 @@ function requirePassword(value) {
   return value;
 }
 
-export function createDesktopService({store, converter, launchCFData, subscriptions, now = Date.now}) {
+export function createDesktopService({store, converter, launchCFData, subscriptions, now = Date.now, checkUpdates = checkReleases}) {
   // Store sessions only in this main process. Never trust a renderer-supplied Cookie header.
   let session, generation = 0;
   let releasing = Promise.resolve();
@@ -145,7 +146,12 @@ export function createDesktopService({store, converter, launchCFData, subscripti
     if (req.method === 'GET') {
       if (route === 'subscriptions') return links(current);
       if (url.pathname === '/desktop' || route === '') return asset(await file('home.html'), 'home.html');
-      if (['home.css','home.js','subscriptions.js'].includes(route)) return asset(await file(route), route);
+      if (['home.css','home.js','app-info.js','subscriptions.js'].includes(route)) return asset(await file(route), route);
+      if (route === 'app-info') return json(describe(store.releasePreview()));
+      if (route.startsWith('documents/')) {
+        const body = await documentText(route.slice('documents/'.length));
+        return body === null ? notFound() : asset(body, 'document.txt');
+      }
       if (route.startsWith('vendor/') && vendorFiles.includes(route.slice(7))) return asset(await file('ui/' + route), route);
       if (route === 'state') return json({
         profiles:store.list(), selected:current?.id, unlocked:active(current),
@@ -159,6 +165,15 @@ export function createDesktopService({store, converter, launchCFData, subscripti
     if (captured !== generation) return blocked();
     if (!data || typeof data !== 'object') return error('请求格式错误。');
     try {
+      if (route === 'release-channel') {
+        if (typeof data.preview !== 'boolean') return error('请选择更新通道。');
+        store.setReleasePreview(data.preview);
+        return json({ok:true});
+      }
+      if (route === 'check-updates') {
+        try { return json(await checkUpdates()); }
+        catch { return error('检查失败，请稍后重试', 502); }
+      }
       if (route === 'select') {
         store.select(data.id);
         lock();

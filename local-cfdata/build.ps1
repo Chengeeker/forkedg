@@ -21,7 +21,9 @@ $sourceZip = Join-Path $release 'CFData-WEB-v1.8.5-source.zip'
 if (-not (Test-Path -LiteralPath $sourceZip)) { Invoke-WebRequest -Uri $manifest.source -OutFile $sourceZip -TimeoutSec 180 -MaximumRetryCount 2 }
 
 $windows = Join-Path $work 'windows'
+& (Join-Path $repo 'desktop/info/build.ps1') -ProductName CFData
 New-Item -ItemType Directory -Force -Path $windows | Out-Null
+Copy-Item -LiteralPath (Join-Path $repo 'build/app-info/CFData/AppInfo.exe') -Destination $windows -Force
 foreach ($name in @('cfdata-windows-amd64.exe', 'cfdata-windows-arm64.exe')) { Copy-Item -LiteralPath (Join-Path $work $name) -Destination $windows -Force }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'upstream.json'), $license -Destination $windows -Force
 foreach ($name in @('launcher.ps1', 'install.cmd', 'stop.cmd')) {
@@ -29,7 +31,7 @@ foreach ($name in @('launcher.ps1', 'install.cmd', 'stop.cmd')) {
     [IO.File]::WriteAllText((Join-Path $windows $name), $text, (New-Object Text.UTF8Encoding($true)))
 }
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $windows 'README.txt') -Force
-Compress-Archive -Path "$windows\*" -DestinationPath (Join-Path $release 'CFData-Local-Windows-1.0.0.zip') -Force
+Compress-Archive -Path "$windows\*" -DestinationPath (Join-Path $release 'CFData-Local-Windows-1.0.1.zip') -Force
 
 Copy-Item -LiteralPath $license -Destination $release -Force
 $hashes = Get-ChildItem -LiteralPath $release -File | Where-Object Name -ne 'SHA256SUMS.txt' | ForEach-Object { '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant(), $_.Name }

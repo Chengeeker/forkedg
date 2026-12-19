@@ -113,3 +113,7 @@ pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 从[项目首页](https://github.com/Chengeeker/forkedg#readme)下载新版客户端，完整解压到新目录。保留上一个目录、配置备份及云端上一版本，先在新目录验收。回退时关闭新版后启动原目录的程序。云端和本机可分开回退，回退时仍需保持相同的 UUID 与域名。
 
 桌面应用源代码按仓库 GPL-2.0 许可证提供。包内包含独立的 CFData-WEB 和 subconverter 组件及其许可、版本和对应源代码。
+
+## 应用信息
+
+在桌面管理首页可依次使用「检查更新」「关于应用」「开放源代码许可」「隐私政策」。桌面程序与浏览器入口使用同一套页面。检查更新只在点击后查询 GitHub Releases 的 desktop-v 系列版本，切换正式版或预发行版会在本机记住选择。许可和隐私政策随程序提供。

@@ -1,5 +1,8 @@
 ﻿forkedg Windows 一键部署包
 
+只查看应用信息时，请直接打开 AppInfo.exe，无需启动部署。部署方式菜单内也可输入 I。
+检查更新仅匹配 pages-deploy-v 系列。许可和隐私政策可离线查看。
+
 先完整解压 ZIP，再双击 redeploy-pages.cmd。
 不要在压缩包预览窗口中直接运行，也不要只复制一个 CMD。
 

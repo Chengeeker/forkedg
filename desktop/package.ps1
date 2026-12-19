@@ -26,6 +26,7 @@ $files = @(
     'LICENSE','login/index.html','admin/index.html','cdn-cgi/trace',
     'shared/runtime.mjs','shared/network.mjs','panel/config.mjs','panel/worker.mjs','panel/subscriptions.mjs','panel/public.mjs',
     'desktop/backup.mjs','desktop/main.mjs','desktop/home.css','desktop/home.html','desktop/home.js','desktop/ui.mjs',
+    'desktop/app-info.js','desktop/app-info.mjs','desktop/privacy.txt',
     'desktop/start-browser.ps1','desktop/browser-main.mjs','desktop/browser-server.mjs','desktop/browser-lan.mjs',
     'desktop/platform.mjs','desktop/service.mjs','desktop/storage.mjs','desktop/subscription-server.mjs','desktop/subscriptions.js',
     'desktop/converter/index.mjs','desktop/converter/rules.mjs',
@@ -40,6 +41,16 @@ foreach ($f in $files) {
 $null = New-Item -ItemType Directory -Path (Join-Path $app 'desktop/ui')
 Copy-Item -LiteralPath 'desktop/ui/vendor' -Recurse -Destination (Join-Path $app 'desktop/ui/vendor')
 Copy-Item -LiteralPath 'desktop/converter/bin' -Recurse -Destination (Join-Path $app 'desktop/converter/bin')
+Copy-Item -LiteralPath (Join-Path $app 'package.json') -Destination (Join-Path $app 'desktop/package.json')
+$notices = Join-Path $app 'desktop/ui/vendor'
+Copy-Item -LiteralPath (Join-Path $runtime 'LICENSE') -Destination (Join-Path $notices 'electron-LICENSE.txt')
+$chromium = [IO.File]::ReadAllText((Join-Path $runtime 'LICENSES.chromium.html'))
+$plain = $chromium -replace '(?is)<(style|script)\b[^>]*>.*?</\1>', '' -replace '(?is)<[^>]*>', ''
+$plain = [Net.WebUtility]::HtmlDecode($plain)
+[IO.File]::WriteAllText((Join-Path $notices 'chromium-NOTICES.txt'), $plain)
+foreach ($name in 'qrcode-LICENSE.txt','leaflet-LICENSE.txt','electron-LICENSE.txt','chromium-NOTICES.txt') {
+    if ((Get-Item -LiteralPath (Join-Path $notices $name)).Length -lt 120) { throw 'Missing bundled license' }
+}
 # Reuse the existing verified Windows CFData build and its corresponding source and license.
 $cf = Join-Path $app 'desktop/cfdata'
 $null = New-Item -ItemType Directory -Path $cf

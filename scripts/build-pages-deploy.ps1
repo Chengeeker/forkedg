@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $根目录 = Split-Path $PSScriptRoot -Parent
+& (Join-Path $根目录 'desktop/info/build.ps1') -ProductName Pages
 $输出目录 = Join-Path $根目录 'build/pages-deploy/release'
 $null = New-Item -ItemType Directory -Path $输出目录 -Force
 $压缩包路径 = Join-Path $输出目录 'Pages-Deploy-Windows.zip'
@@ -12,6 +13,7 @@ $文件映射 = [ordered]@{
     'refresh-pages-token.cmd' = 'refresh-pages-token.cmd'
     'scripts/redeploy-pages.ps1' = 'scripts/redeploy-pages.ps1'
     '使用说明.txt' = 'docs/pages-deploy-package.txt'
+    'AppInfo.exe' = 'build/app-info/Pages/AppInfo.exe'
     'LICENSE' = 'LICENSE'
 }
 foreach ($源文件 in $文件映射.Values) {

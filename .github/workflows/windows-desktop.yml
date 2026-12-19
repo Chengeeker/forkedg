@@ -15,6 +15,10 @@ on:
       - 'local-cfdata/**'
       - 'tests/desktop-*.test.cjs'
       - 'docs/windows-desktop.md'
+      - 'scripts/build-pages-deploy.ps1'
+      - 'scripts/redeploy-pages.ps1'
+      - 'tests/pages-deploy-package.test.ps1'
+      - 'docs/pages-deploy-package.txt'
 permissions:
   contents: read
 
@@ -34,6 +38,12 @@ jobs:
           node-version: 24
       - name: Run the full offline suite
         run: node --test "tests/*.test.cjs"
+      - name: Check offline tool information and Pages archive
+        run: |
+          ./tests/pages-redeploy.test.ps1
+          ./tests/pages-deploy-package.test.ps1
+          ./desktop/info/build.ps1 -ProductName CFData -Verify
+          ./desktop/info/build.ps1 -ProductName Pages -Verify
       - name: Install desktop runtime and bundle static assets
         run: |
           npm install --prefix desktop --no-fund --no-audit
@@ -89,6 +99,21 @@ jobs:
           ./desktop/package.ps1
       - name: Check packaged login, original panel, export and restart
         run: node desktop/smoke.cjs (Resolve-Path build/windows/forkedg/forkedg.exe).Path
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-info-previews
+          path: |
+            build/app-info/*/*.png
+            build/smoke/app-*.png
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-helpers
+          path: |
+            build/local-cfdata/release/
+            build/pages-deploy/release/
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: forkedg-windows-x64

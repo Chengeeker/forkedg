@@ -9,6 +9,7 @@ $预期文件 = @{
     'refresh-pages-token.cmd' = 'refresh-pages-token.cmd'
     'scripts/redeploy-pages.ps1' = 'scripts/redeploy-pages.ps1'
     '使用说明.txt' = 'docs/pages-deploy-package.txt'
+    'AppInfo.exe' = 'build/app-info/Pages/AppInfo.exe'
     'LICENSE' = 'LICENSE'
 }
 $压缩包 = [IO.Compression.ZipFile]::OpenRead($压缩包路径)

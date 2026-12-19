@@ -15,7 +15,7 @@ jobs:
         run: ./local-cfdata/build.ps1
       - uses: softprops/action-gh-release@v2
         with:
-          name: CFData Windows 本地启动器 1.0.0
+          name: CFData Windows 本地启动器 1.0.1
           body: |
             首次使用下载 Windows ZIP，解压并运行 install.cmd。以后点击管理面板的“本地优选IP”，即可启动本机 CFData-WEB 并打开浏览器。
 

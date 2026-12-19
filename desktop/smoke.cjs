@@ -261,6 +261,47 @@ async function smoke(dir) {
     step('create a new local site with a generated UUID');
     await page.locator('#setup').waitFor();
     await capture(page, '01-setup');
+    step('check application information with offline release fixtures');
+    await page.locator('#app-privacy').click();
+    await page.locator('#app-body').getByText('infinitycm@foxmail.com', {exact:false}).waitFor();
+    await capture(page, 'app-privacy');
+    await page.locator('#app-close').click();
+    await page.locator('#app-licenses').click();
+    await page.locator('.app-component').last().waitFor();
+    check(await page.locator('.app-component').count() === 7);
+    const notices = await page.evaluate(async () => {
+      const info = await (await fetch('/desktop/app-info')).json();
+      return Promise.all(info.notices.map(async item => {
+        const response = await fetch('/desktop/documents/' + item.id);
+        return response.ok && (await response.text()).length > 120;
+      }));
+    });
+    check(notices.every(Boolean));
+    await capture(page, 'app-licenses');
+    await page.locator('.app-component').first().click();
+    await page.locator('#app-body').getByText('GNU GENERAL PUBLIC LICENSE', {exact:false}).first().waitFor();
+    await page.locator('#app-back').click();
+    await page.locator('.app-component').last().waitFor();
+    await page.locator('#app-close').click();
+    await app.evaluate(() => {
+      globalThis.offlineFetch = globalThis.fetch;
+      globalThis.releaseCalls = 0;
+      globalThis.fetch = async url => {
+        if (!String(url).startsWith('https://api.github.com/repos/Chengeeker/forkedg/releases?')) throw new Error('Offline');
+        globalThis.releaseCalls++;
+        return Response.json([{tag_name:'desktop-v9.0.0-beta.1', prerelease:true, draft:false}]);
+      };
+    });
+    await page.locator('#app-check').click();
+    await page.getByText('暂无正式版', {exact:true}).waitFor();
+    await page.getByText('预发行版', {exact:true}).click();
+    await page.getByText('发现新版本 9.0.0-beta.1', {exact:true}).waitFor();
+    await capture(page, 'app-check');
+    await page.locator('#app-close').click();
+    check(await app.evaluate(() => {
+      globalThis.fetch = globalThis.offlineFetch;
+      return globalThis.releaseCalls === 1;
+    }));
     await page.locator('#setup [name=name]').fill(name);
     await page.locator('#setup [name=host]').fill(host);
     await page.locator('#setup [name=generate]').check();

@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-param([switch]$Install, [switch]$Uninstall, [switch]$Stop)
+param([switch]$Install, [switch]$Uninstall, [switch]$Stop, [switch]$Info)
+if ($Info) {
+    & (Join-Path $PSScriptRoot 'AppInfo.exe')
+    return
+}
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:LOCALAPPDATA 'forkedgetunnel\CFData'
 $protocolKeys = @('HKCU:\Software\Classes\forkedg-cfdata', 'HKCU:\Software\Classes\forkedgetunnel-cfdata')
@@ -23,7 +27,7 @@ try {
         $source = Join-Path $PSScriptRoot $name
         if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.assets.$name) { throw 'CFData binary SHA-256 mismatch.' }
         New-Item -ItemType Directory -Path $root -Force | Out-Null
-        foreach ($file in @('launcher.ps1', 'upstream.json', 'LICENSE', 'README.txt')) {
+        foreach ($file in @('launcher.ps1', 'upstream.json', 'LICENSE', 'README.txt', 'AppInfo.exe')) {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $root $file) -Force
         }
         $destination = Join-Path $root 'cfdata.exe'

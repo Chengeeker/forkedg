@@ -5,6 +5,7 @@
 <title>forkedg · 桌面管理</title>
 <link rel="stylesheet" href="/desktop/home.css">
 <script src="/desktop/home.js" defer></script>
+<script src="/desktop/app-info.js" defer></script>
 </head>
 <body>
 <header>
@@ -19,6 +20,12 @@
     <section class="tip"><div class="mark">✓</div><strong>电脑关机后也能连接</strong>
       <p>手机可继续使用已下载的配置。同步到 Pages 后，电脑关机时也能用域名刷新上次同步的订阅。</p>
     </section>
+    <nav class="app-links" aria-label="应用信息">
+      <button id="app-check">检查更新</button>
+      <button id="app-about">关于应用</button>
+      <button id="app-licenses">开放源代码许可</button>
+      <button id="app-privacy">隐私政策</button>
+    </nav>
   </aside>
   <article>
     <section id="welcome" hidden>
@@ -90,4 +97,16 @@
     <div role="status" id="notice" hidden></div>
   </article>
 </main>
+<dialog id="app-document" aria-labelledby="app-title">
+  <div class="app-heading">
+    <button id="app-back" hidden>返回</button>
+    <h2 id="app-title"></h2>
+  </div>
+  <section id="app-body" tabindex="0"></section>
+  <div class="app-actions">
+    <button id="app-again" hidden>重试</button>
+    <a id="app-visit" class="primary" target="_blank" rel="noopener noreferrer" hidden>查看更新</a>
+    <button id="app-close">关闭</button>
+  </div>
+</dialog>
 </body></html>
