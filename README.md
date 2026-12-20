@@ -17,7 +17,9 @@ The independent local-cfdata launcher uses GPL-3.0-or-later; see its LICENSE.
 | **[Windows x64 客户端 v1.2.4](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.4/forkedg-windows-x64.zip)** | 完整解压，进入 `forkedg` 文件夹，双击 `forkedg.exe` |
 | **[Cloudflare Pages 配套包 v1.2.4](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.4/forkedg-forward-pages.zip)** | 保留 ZIP，直接上传至 Pages。压缩包根目录只有 `_worker.js` |
 
-首次使用 Pages 请下载两个包。已使用桌面配套站点的用户可以单独更新 Windows 客户端。如需更新站点，请将上表的 Pages ZIP 部署到原项目，保留原域名和 `UUID`。使用域名订阅时，保留 `SUB_KEY` 和 `SUB_KV` 绑定。
+当前 Pages 配套包沿用 [1.2.1](https://github.com/Chengeeker/forkedg/releases/tag/desktop-v1.2.1) 的完整适配版，Pages ZIP 的 SHA-256 与该版一致。使用该版本的站点只需更新 Windows 客户端。
+
+首次使用 Pages 请下载两个包。如需更新站点，请将上表的 Pages ZIP 部署到原项目，保留原域名和 `UUID`。使用域名订阅时，保留 `SUB_KEY` 和 `SUB_KV` 绑定。
 
 [版本说明](https://github.com/Chengeeker/forkedg/releases/tag/desktop-v1.2.4) · [SHA-256 校验值](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.4/SHA256SUMS.txt) · [接入已有站点](#existing-site) · [新建 Pages 站点](#new-pages) · [手机导入](#subscribe) · [常见问题](#troubleshooting)
 

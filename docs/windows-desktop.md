@@ -4,7 +4,7 @@
 
 **与 CMD 版的区别在于管理面板运行在哪里。** 旧版 CMD 脚本把带管理后台的网页版部署到 Cloudflare。新版在 Windows 上管理配置，配套 Pages 包没有云端管理后台。升级桌面程序无需运行 CMD 或重建站点。
 
-[下载 Windows x64 客户端](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/forkedg-windows-x64.zip) · [下载配套 Pages 包](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/forkedg-forward-pages.zip) · [SHA-256 校验值](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.0/SHA256SUMS.txt)
+[下载 Windows x64 客户端](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.4/forkedg-windows-x64.zip) · [下载配套 Pages 包](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.4/forkedg-forward-pages.zip) · [SHA-256 校验值](https://github.com/Chengeeker/forkedg/releases/download/desktop-v1.2.4/SHA256SUMS.txt)
 
 ## Windows 桌面窗口打不开时
 
@@ -118,4 +118,4 @@ pwsh.exe -NoProfile -File .\resources\app\desktop\start-browser.ps1
 
 ## 应用信息
 
-在桌面管理首页可依次使用「检查更新」「关于应用」「开放源代码许可」「隐私政策」。桌面程序与浏览器入口使用同一套页面。检查更新只在点击后查询 GitHub Releases 的 desktop-v 系列版本，切换正式版或预发行版会在本机记住选择。许可和隐私政策随程序提供。
+在桌面管理首页可依次使用「检查更新」「开放源代码许可」「隐私政策」「关于应用」。桌面程序与浏览器入口使用同一套页面。打开「检查更新」时，程序按记住的通道查询一次 GitHub Releases 的 `desktop-v` 系列版本。切换正式版或预发行版只保存选择，点弹窗里的「检查更新」即可重新查询。发现新版后可以通过浏览器下载匹配的 Windows ZIP。没有匹配的文件时，可前往对应发行页。许可和隐私政策随程序提供。
